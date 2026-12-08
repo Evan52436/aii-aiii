@@ -62,9 +62,16 @@ LLM_API_KEY=
 LLM_MODEL=koboldcpp
 # Prompt token budget shared by the system prompt and recent history. Keep it
 # below the model server's `-c` value; longer prompts are rejected, not trimmed.
-# An 8B CPU model prefills at about 33 tokens/s, so a large budget can exceed
-# the platform's request timeout before the reply even starts.
+#
+# On Vercel the chat route dies at 60s, and an 8B CPU model prefills at about
+# 33 tokens/s, so the budget plus the reply must prefill inside that window.
+# Self-hosted deployments have no such cap: raise this (2500 to 3500) together
+# with LLM_TIMEOUT_MS.
 CONTEXT_BUDGET=1200
+
+# How long to wait for the model before giving up. Defaults to 55000 ms, which
+# fits inside Vercel's 60s function limit. Self-hosted: 240000 is fine.
+LLM_TIMEOUT_MS=
 ````
 
 ### `README.md`
@@ -190,6 +197,7 @@ Environment variable changes require a new deployment.
 | `LLM_API_KEY` | The local server's API key |
 | `LLM_MODEL` | Model name sent to `/chat/completions` |
 | `CONTEXT_BUDGET` | Prompt token budget, default `1200`. Must stay below the model server's `-c` and small enough to prefill inside the request timeout |
+| `LLM_TIMEOUT_MS` | Model request timeout, default `55000`. Raise it when self-hosting |
 
 The LLM variables are required for chat. If `LLM_BASE_URL` is missing, the chat
 screen still loads but sending a message returns a clear configuration error.
@@ -216,6 +224,38 @@ LLM_MODEL=your-model-name
 
 Keep the `/v1` suffix. The API key is sent as a Bearer token by the server-side
 route handler. Vercel must use HTTPS for the public tunnel URL.
+
+### Self-hosting instead of Vercel
+
+The app is a normal Next.js server. With Neon holding the database, a small box
+is enough: the production server sits around 210 MB RSS and needs no local
+database.
+
+```bash
+npm ci
+npm run build
+PORT=3000 npm start
+```
+
+Put nginx or Caddy in front for TLS. The important difference from Vercel is
+that **there is no 60-second function cap**, so you can give the model room:
+
+```env
+LLM_BASE_URL=http://127.0.0.1:5001/v1   # no tunnel when it is on the same box
+CONTEXT_BUDGET=2500
+LLM_TIMEOUT_MS=240000
+```
+
+If the app runs on one machine and the model server on another on the same LAN,
+point `LLM_BASE_URL` at the LAN address and skip the tunnel entirely. Keep the
+server's `-c` above the budget plus the reply length either way.
+
+### How much history the model sees
+
+Nothing is deleted. Every message stays in the database and in the UI. The
+budget only decides how many of the newest messages are sent to the model, so a
+long chat keeps scrolling fine but the model stops seeing its oldest turns.
+
 
 ### If chat returns 502
 
@@ -2814,7 +2854,13 @@ import type { CompletionMessage } from "@/lib/chat-prompt";
 import { REPLY_MAX_TOKENS } from "@/lib/roleplay";
 
 const DEFAULT_MODEL = "koboldcpp";
-const REQUEST_TIMEOUT_MS = 55_000;
+// Vercel caps this route at 60s, so the default stays under it. A self-hosted
+// deployment has no such cap and can raise it with LLM_TIMEOUT_MS.
+const DEFAULT_TIMEOUT_MS = 55_000;
+const REQUEST_TIMEOUT_MS = (() => {
+  const parsed = Number(process.env.LLM_TIMEOUT_MS);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : DEFAULT_TIMEOUT_MS;
+})();
 
 // Small local models repeat the same safe fallback phrases when left alone.
 // These keep replies from looping back to the setting instead of the topic.

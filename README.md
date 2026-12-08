@@ -117,6 +117,7 @@ Environment variable changes require a new deployment.
 | `LLM_API_KEY` | The local server's API key |
 | `LLM_MODEL` | Model name sent to `/chat/completions` |
 | `CONTEXT_BUDGET` | Prompt token budget, default `1200`. Must stay below the model server's `-c` and small enough to prefill inside the request timeout |
+| `LLM_TIMEOUT_MS` | Model request timeout, default `55000`. Raise it when self-hosting |
 
 The LLM variables are required for chat. If `LLM_BASE_URL` is missing, the chat
 screen still loads but sending a message returns a clear configuration error.
@@ -143,6 +144,38 @@ LLM_MODEL=your-model-name
 
 Keep the `/v1` suffix. The API key is sent as a Bearer token by the server-side
 route handler. Vercel must use HTTPS for the public tunnel URL.
+
+### Self-hosting instead of Vercel
+
+The app is a normal Next.js server. With Neon holding the database, a small box
+is enough: the production server sits around 210 MB RSS and needs no local
+database.
+
+```bash
+npm ci
+npm run build
+PORT=3000 npm start
+```
+
+Put nginx or Caddy in front for TLS. The important difference from Vercel is
+that **there is no 60-second function cap**, so you can give the model room:
+
+```env
+LLM_BASE_URL=http://127.0.0.1:5001/v1   # no tunnel when it is on the same box
+CONTEXT_BUDGET=2500
+LLM_TIMEOUT_MS=240000
+```
+
+If the app runs on one machine and the model server on another on the same LAN,
+point `LLM_BASE_URL` at the LAN address and skip the tunnel entirely. Keep the
+server's `-c` above the budget plus the reply length either way.
+
+### How much history the model sees
+
+Nothing is deleted. Every message stays in the database and in the UI. The
+budget only decides how many of the newest messages are sent to the model, so a
+long chat keeps scrolling fine but the model stops seeing its oldest turns.
+
 
 ### If chat returns 502
 

@@ -4,7 +4,13 @@ import type { CompletionMessage } from "@/lib/chat-prompt";
 import { REPLY_MAX_TOKENS } from "@/lib/roleplay";
 
 const DEFAULT_MODEL = "koboldcpp";
-const REQUEST_TIMEOUT_MS = 55_000;
+// Vercel caps this route at 60s, so the default stays under it. A self-hosted
+// deployment has no such cap and can raise it with LLM_TIMEOUT_MS.
+const DEFAULT_TIMEOUT_MS = 55_000;
+const REQUEST_TIMEOUT_MS = (() => {
+  const parsed = Number(process.env.LLM_TIMEOUT_MS);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : DEFAULT_TIMEOUT_MS;
+})();
 
 // Small local models repeat the same safe fallback phrases when left alone.
 // These keep replies from looping back to the setting instead of the topic.
