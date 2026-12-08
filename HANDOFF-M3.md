@@ -123,17 +123,18 @@ rate limiting arrive later.
 ## Requirements
 
 - Node.js 20 or newer
+- Bun 1.2 or newer (the package manager and script runner)
 - A Postgres database (Neon is the intended host)
-- An OpenAI-compatible local model server, such as OpenVINO or KoboldCpp
+- An OpenAI-compatible local model server, such as llama.cpp or KoboldCpp
 
 ## Local development
 
 ```bash
-npm install
+bun install
 cp .env.example .env.local
 # Fill DATABASE_URL, APP_PASSWORD, LLM_BASE_URL, and optionally DEV_USER_ID
-npm run db:migrate
-npm run dev
+bun run db:migrate
+bun run dev
 ```
 
 Open http://localhost:3000. The first request redirects to `/login`. Enter the
@@ -145,22 +146,16 @@ under `drizzle/`:
 - `0000_cuddly_killer_shrike.sql` — characters, chats, messages, settings
 - `0001_happy_lockheed.sql` — users
 
-Run `npm run db:generate` only after changing `lib/db/schema.ts`.
+Run `bun run db:generate` only after changing `lib/db/schema.ts`.
 
-### Bun
-
-Bun works for local development too:
-
-```bash
-bun install
-bun run db:migrate
-bun run dev -- --port 4173
-```
+Bun manages packages and runs the scripts, but Next.js itself still runs on
+Node. That is deliberate: Next is not officially supported on Bun as the
+runtime. Do not use `bun --bun run ...` for the build or the server.
 
 ## Tests
 
 ```bash
-npm run test
+bun run test
 ```
 
 Vitest covers `lib/roleplay.test.ts` (sentence trimming, reply cleanup, echoed
@@ -173,7 +168,7 @@ placeholders, history fitting, newest-message retention, and budget parsing).
 2. Create a Neon project and copy both connection strings.
 3. Run the migration against Neon's **direct** URL:
    ```bash
-   DATABASE_URL="postgresql://...no-pooler.../neondb?sslmode=require" npm run db:migrate
+   DATABASE_URL="postgresql://...no-pooler.../neondb?sslmode=require" bun run db:migrate
    ```
    Verify the same database and schema with
    `select to_regclass('public.users'), to_regclass('public.chats');`. The Neon
@@ -232,9 +227,9 @@ is enough: the production server sits around 210 MB RSS and needs no local
 database.
 
 ```bash
-npm ci
-npm run build
-PORT=3000 npm start
+bun install --frozen-lockfile
+bun run build
+PORT=3000 bun run start
 ```
 
 Put nginx or Caddy in front for TLS. The important difference from Vercel is
@@ -552,7 +547,7 @@ middleware.ts           redirects unauthenticated requests
     44px, and there is no horizontal scroll.
 18. Tab through the shell and the chat composer. Focus is visible and neutral.
 19. Toggle the theme. The neutral palette inverts and the choice persists.
-20. Run `npm run test`, `npx tsc --noEmit`, and `npm run build`.
+20. Run `bun run test`, `bun run typecheck`, and `bun run build`.
 21. Run `grep -ri "gradient" app components` and confirm it returns nothing.
 
 ## Not in this milestone
@@ -3458,17 +3453,17 @@ export default defineConfig({
 ## Commands
 
 ```bash
-npm install
+bun install
 cp .env.example .env.local
 # Fill DATABASE_URL, APP_PASSWORD, and the LLM variables.
-npm run db:migrate
-npm run dev
+bun run db:migrate
+bun run dev
 ```
 
 ```bash
-npm run test
+bun run test
 npx tsc --noEmit
-npm run build
+bun run build
 grep -ri "gradient" app components
 ```
 
