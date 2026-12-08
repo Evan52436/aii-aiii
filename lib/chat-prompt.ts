@@ -176,21 +176,41 @@ export function buildPromptMessages({
   history,
   budget,
   reserve = REPLY_MAX_TOKENS,
+  replyDirective,
 }: {
   systemPrompt: string;
   history: PromptMessage[];
   budget: number;
   reserve?: number;
+  replyDirective?: string;
 }): CompletionMessage[] {
   const normalized = normalizePromptHistory({ systemPrompt, history });
+  const directiveCost = replyDirective
+    ? estimateTokens(replyDirective)
+    : 0;
   const fitted = fitHistoryToBudget({
     systemPrompt: normalized.systemPrompt,
     history: normalized.history,
     budget,
-    reserve,
+    reserve: reserve + directiveCost,
   });
 
-  return [{ role: "system", content: normalized.systemPrompt }, ...fitted];
+  const prompt: CompletionMessage[] = [
+    { role: "system", content: normalized.systemPrompt },
+    ...fitted,
+  ];
+
+  if (replyDirective) {
+    const last = prompt.at(-1);
+    if (last?.role === "user") {
+      prompt[prompt.length - 1] = {
+        role: "user",
+        content: `${last.content}\n\n${replyDirective}`,
+      };
+    }
+  }
+
+  return prompt;
 }
 
 export function parseContextBudget(value: string | undefined): number {

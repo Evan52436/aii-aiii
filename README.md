@@ -278,6 +278,32 @@ history. The system prompt puts the character sheet, example dialogue, and user
 persona first, then ends with the roleplay rules, so small models keep the
 scene constraints in view.
 
+The newest user message also gets a hidden OOC note for the model only. It asks
+the character to answer the line directly instead of dodging, changing the
+subject, or asking a clarifying question. The note is not saved to the
+database. Requests also send `top_p=0.9` and small frequency/presence penalties
+to break repetitive fallback phrases.
+
+### Roleplay adherence
+
+The rules ask the model to answer the current line directly, even when the
+character is guarded or the scene is tense. A guarded persona changes the tone,
+not whether the question is answered. The hidden OOC note is the strongest
+lever because it is the last thing the model sees before replying.
+
+A 4B model still has limits. For intimate, tense, or emotionally complex scenes
+it may answer in a single word, stay in character but avoid the emotional core,
+or fall back on describing the setting. If that matters more than speed, use a
+7B or 8B uncensored roleplay model at Q4_K_M. Dolphin 2.9 Llama 3 8B, Noromaid
+8B, and Stheno 8B are reasonable starting points. Expect roughly 2.5 to 3
+tokens/sec on this CPU with `-fa off`, or about 15 seconds for a short reply.
+Keep the same OpenAI-compatible server and environment variables.
+
+Also check the character's persona. A persona that says “guarded” or “keeps her
+own counsel” will read as evasive. If you want direct engagement, write the
+persona as direct, or add “guarded in tone, but answers direct questions” to the
+persona.
+
 ## Database notes
 
 - `users` was added in milestone 2. `getCurrentUserId()` inserts the row with

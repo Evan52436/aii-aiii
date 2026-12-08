@@ -210,6 +210,44 @@ describe("buildPromptMessages", () => {
       "user",
     ]);
   });
+
+  it("appends the reply directive to the newest user message only", () => {
+    const prompt = buildPromptMessages({
+      systemPrompt: "You are Mara.",
+      history: [
+        { role: "user", content: "First." },
+        { role: "assistant", content: "Second." },
+        { role: "user", content: "Third." },
+      ],
+      budget: 500,
+      reserve: 10,
+      replyDirective: "(OOC: Answer directly.)",
+    });
+
+    expect(prompt[1]).toEqual({ role: "user", content: "First." });
+    expect(prompt.at(-1)).toEqual({
+      role: "user",
+      content: "Third.\n\n(OOC: Answer directly.)",
+    });
+  });
+
+  it("does not add the directive when the newest message is from the assistant", () => {
+    const prompt = buildPromptMessages({
+      systemPrompt: "You are Mara.",
+      history: [
+        { role: "user", content: "Hello." },
+        { role: "assistant", content: "Hello yourself." },
+      ],
+      budget: 500,
+      reserve: 10,
+      replyDirective: "(OOC: Answer directly.)",
+    });
+
+    expect(prompt.at(-1)).toEqual({
+      role: "assistant",
+      content: "Hello yourself.",
+    });
+  });
 });
 
 describe("parseContextBudget", () => {

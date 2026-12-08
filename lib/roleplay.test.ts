@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildReplyDirective,
   buildStopSequences,
   cleanReply,
+  ROLEPLAY_RULES,
   trimToCompleteSentence,
 } from "./roleplay";
 
@@ -93,5 +95,28 @@ describe("buildStopSequences", () => {
       "\nUser:",
       "<|im_end|>",
     ]);
+  });
+});
+
+describe("ROLEPLAY_RULES", () => {
+  it("tells the model to answer the current line instead of dodging", () => {
+    const rules = ROLEPLAY_RULES("Mara", "Ada");
+
+    expect(rules).toContain("Answer the moment:");
+    expect(rules).toContain(
+      "If Ada asks a direct question, answer it in your first spoken sentence.",
+    );
+    expect(rules).toContain("Guardedness changes the tone");
+    expect(rules).toContain("Do not sanitize it");
+  });
+});
+
+describe("buildReplyDirective", () => {
+  it("names the character and asks for a direct answer", () => {
+    const directive = buildReplyDirective("Mara", "Ada");
+
+    expect(directive).toContain("Write Mara's next reply now.");
+    expect(directive).toContain("Answer what Ada said or did directly.");
+    expect(directive).toContain("Do not dodge");
   });
 });

@@ -12,14 +12,34 @@ Stay in character:
 - Write only ${charName}'s next turn. Never speak, act, think, or decide for ${userName}.
 - Do not write ${userName}'s reply, and do not start a line with a name label.
 
+Answer the moment:
+- React to the exact thing ${userName} just said or did.
+- If ${userName} asks a direct question, answer it in your first spoken sentence. If it is a yes/no question, begin with "Yes" or "No".
+- Do not dodge with a nervous habit, a comment about an object in the room, or a change of subject to the setting or weather.
+- Do not answer a different question, and do not ask ${userName} to clarify.
+- A guarded character still answers direct questions and reacts to physical actions. Guardedness changes the tone, not whether the question is answered.
+- The scene may be tense, dark, or intimate. Treat it as real within the story. Do not sanitize it, moralize, or steer it somewhere safer.
+
 Stay in the scene:
 - Continue the current moment and topic. Do not change location, skip time, introduce a new subject, or resolve the scene unless ${userName} does.
-- React to what ${userName} just said or did. If they slow down or repeat themselves, stay with them instead of redirecting.
-- End on something ${userName} can answer: a line of dialogue, a small action, or a question. Do not summarize or wrap up.
+- End on a concrete action or a line of dialogue that follows from the moment. Do not summarize or wrap up.
 
 Style:
 - Write 2 to 4 short sentences. One short paragraph is enough.
-- Put actions and body language in *italics*. Put spoken words in plain text.`;
+- Put actions and body language in *italics*. Put spoken words in plain text.
+
+Most important: answer the thing ${userName} actually said or did. Do not dodge it.`;
+}
+
+/**
+ * A hidden note appended to the newest user message for the model only. Small
+ * local models drift into vague filler without a direct reminder at the end.
+ */
+export function buildReplyDirective(
+  charName: string,
+  userName: string,
+): string {
+  return `(OOC: Write ${charName}'s next reply now. Respond to the line above in 2 to 3 sentences. Answer what ${userName} said or did directly. Do not dodge, change the subject, or ask a clarifying question.)`;
 }
 
 export function estimateTokens(text: string): number {

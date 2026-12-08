@@ -11,6 +11,7 @@ import { toFieldErrors, isUuid } from "@/lib/character-schema";
 import { getChatForUser, saveExchange } from "@/lib/chats-data";
 import { callChatCompletion, LlmError } from "@/lib/llm";
 import {
+  buildReplyDirective,
   buildStopSequences,
   cleanReply,
   REPLY_MAX_TOKENS,
@@ -89,6 +90,10 @@ export async function POST(request: Request, context: RouteContext) {
       history,
       budget: parseContextBudget(process.env.CONTEXT_BUDGET),
       reserve: REPLY_MAX_TOKENS + 64,
+      replyDirective: buildReplyDirective(
+        chat.character.name,
+        profile.displayName,
+      ),
     });
 
     const rawReply = await callChatCompletion({

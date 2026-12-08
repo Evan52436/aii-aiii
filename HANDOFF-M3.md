@@ -1,6 +1,6 @@
 # Greenroom - Milestone 3 handoff
 
-Generated from the working tree. Chat core: chat list, fullscreen mobile chat, message persistence, prompt assembly, stop sequences, non-streaming replies, *italic* roleplay rendering, and tests. Profile login, streaming, regenerate/swipes, settings, import/export, and rate limiting remain out of scope.
+Generated from the working tree. Chat core: chat list, fullscreen mobile chat, message persistence, prompt assembly, direct-answer prompt guard, stop sequences, non-streaming replies, *italic* roleplay rendering, and tests. Profile login, streaming, regenerate/swipes, settings, import/export, and rate limiting remain out of scope.
 
 ## File tree
 
@@ -347,6 +347,32 @@ that require alternating `user`/`assistant` messages receive a valid user-first
 history. The system prompt puts the character sheet, example dialogue, and user
 persona first, then ends with the roleplay rules, so small models keep the
 scene constraints in view.
+
+The newest user message also gets a hidden OOC note for the model only. It asks
+the character to answer the line directly instead of dodging, changing the
+subject, or asking a clarifying question. The note is not saved to the
+database. Requests also send `top_p=0.9` and small frequency/presence penalties
+to break repetitive fallback phrases.
+
+### Roleplay adherence
+
+The rules ask the model to answer the current line directly, even when the
+character is guarded or the scene is tense. A guarded persona changes the tone,
+not whether the question is answered. The hidden OOC note is the strongest
+lever because it is the last thing the model sees before replying.
+
+A 4B model still has limits. For intimate, tense, or emotionally complex scenes
+it may answer in a single word, stay in character but avoid the emotional core,
+or fall back on describing the setting. If that matters more than speed, use a
+7B or 8B uncensored roleplay model at Q4_K_M. Dolphin 2.9 Llama 3 8B, Noromaid
+8B, and Stheno 8B are reasonable starting points. Expect roughly 2.5 to 3
+tokens/sec on this CPU with `-fa off`, or about 15 seconds for a short reply.
+Keep the same OpenAI-compatible server and environment variables.
+
+Also check the character's persona. A persona that says “guarded” or “keeps her
+own counsel” will read as evasive. If you want direct engagement, write the
+persona as direct, or add “guarded in tone, but answers direct questions” to the
+persona.
 
 ## Database notes
 
@@ -1095,6 +1121,7 @@ import { toFieldErrors, isUuid } from "@/lib/character-schema";
 import { getChatForUser, saveExchange } from "@/lib/chats-data";
 import { callChatCompletion, LlmError } from "@/lib/llm";
 import {
+  buildReplyDirective,
   buildStopSequences,
   cleanReply,
   REPLY_MAX_TOKENS,
@@ -1173,6 +1200,10 @@ export async function POST(request: Request, context: RouteContext) {
       history,
       budget: parseContextBudget(process.env.CONTEXT_BUDGET),
       reserve: REPLY_MAX_TOKENS + 64,
+      replyDirective: buildReplyDirective(
+        chat.character.name,
+        profile.displayName,
+      ),
     });
 
     const rawReply = await callChatCompletion({
@@ -2118,21 +2149,41 @@ export function buildPromptMessages({
   history,
   budget,
   reserve = REPLY_MAX_TOKENS,
+  replyDirective,
 }: {
   systemPrompt: string;
   history: PromptMessage[];
   budget: number;
   reserve?: number;
+  replyDirective?: string;
 }): CompletionMessage[] {
   const normalized = normalizePromptHistory({ systemPrompt, history });
+  const directiveCost = replyDirective
+    ? estimateTokens(replyDirective)
+    : 0;
   const fitted = fitHistoryToBudget({
     systemPrompt: normalized.systemPrompt,
     history: normalized.history,
     budget,
-    reserve,
+    reserve: reserve + directiveCost,
   });
 
-  return [{ role: "system", content: normalized.systemPrompt }, ...fitted];
+  const prompt: CompletionMessage[] = [
+    { role: "system", content: normalized.systemPrompt },
+    ...fitted,
+  ];
+
+  if (replyDirective) {
+    const last = prompt.at(-1);
+    if (last?.role === "user") {
+      prompt[prompt.length - 1] = {
+        role: "user",
+        content: `${last.content}\n\n${replyDirective}`,
+      };
+    }
+  }
+
+  return prompt;
 }
 
 export function parseContextBudget(value: string | undefined): number {
@@ -2358,6 +2409,44 @@ describe("buildPromptMessages", () => {
       "assistant",
       "user",
     ]);
+  });
+
+  it("appends the reply directive to the newest user message only", () => {
+    const prompt = buildPromptMessages({
+      systemPrompt: "You are Mara.",
+      history: [
+        { role: "user", content: "First." },
+        { role: "assistant", content: "Second." },
+        { role: "user", content: "Third." },
+      ],
+      budget: 500,
+      reserve: 10,
+      replyDirective: "(OOC: Answer directly.)",
+    });
+
+    expect(prompt[1]).toEqual({ role: "user", content: "First." });
+    expect(prompt.at(-1)).toEqual({
+      role: "user",
+      content: "Third.\n\n(OOC: Answer directly.)",
+    });
+  });
+
+  it("does not add the directive when the newest message is from the assistant", () => {
+    const prompt = buildPromptMessages({
+      systemPrompt: "You are Mara.",
+      history: [
+        { role: "user", content: "Hello." },
+        { role: "assistant", content: "Hello yourself." },
+      ],
+      budget: 500,
+      reserve: 10,
+      replyDirective: "(OOC: Answer directly.)",
+    });
+
+    expect(prompt.at(-1)).toEqual({
+      role: "assistant",
+      content: "Hello yourself.",
+    });
   });
 });
 
@@ -2662,6 +2751,12 @@ import { REPLY_MAX_TOKENS } from "@/lib/roleplay";
 const DEFAULT_MODEL = "koboldcpp";
 const REQUEST_TIMEOUT_MS = 55_000;
 
+// Small local models repeat the same safe fallback phrases when left alone.
+// These keep replies from looping back to the setting instead of the topic.
+const TOP_P = 0.9;
+const FREQUENCY_PENALTY = 0.4;
+const PRESENCE_PENALTY = 0.4;
+
 function hostOf(url: string): string {
   try {
     return new URL(url).host;
@@ -2724,6 +2819,9 @@ export async function callChatCompletion({
         messages,
         max_tokens: REPLY_MAX_TOKENS,
         temperature,
+        top_p: TOP_P,
+        frequency_penalty: FREQUENCY_PENALTY,
+        presence_penalty: PRESENCE_PENALTY,
         stop,
         stream: false,
       }),
@@ -2920,14 +3018,34 @@ Stay in character:
 - Write only ${charName}'s next turn. Never speak, act, think, or decide for ${userName}.
 - Do not write ${userName}'s reply, and do not start a line with a name label.
 
+Answer the moment:
+- React to the exact thing ${userName} just said or did.
+- If ${userName} asks a direct question, answer it in your first spoken sentence. If it is a yes/no question, begin with "Yes" or "No".
+- Do not dodge with a nervous habit, a comment about an object in the room, or a change of subject to the setting or weather.
+- Do not answer a different question, and do not ask ${userName} to clarify.
+- A guarded character still answers direct questions and reacts to physical actions. Guardedness changes the tone, not whether the question is answered.
+- The scene may be tense, dark, or intimate. Treat it as real within the story. Do not sanitize it, moralize, or steer it somewhere safer.
+
 Stay in the scene:
 - Continue the current moment and topic. Do not change location, skip time, introduce a new subject, or resolve the scene unless ${userName} does.
-- React to what ${userName} just said or did. If they slow down or repeat themselves, stay with them instead of redirecting.
-- End on something ${userName} can answer: a line of dialogue, a small action, or a question. Do not summarize or wrap up.
+- End on a concrete action or a line of dialogue that follows from the moment. Do not summarize or wrap up.
 
 Style:
 - Write 2 to 4 short sentences. One short paragraph is enough.
-- Put actions and body language in *italics*. Put spoken words in plain text.`;
+- Put actions and body language in *italics*. Put spoken words in plain text.
+
+Most important: answer the thing ${userName} actually said or did. Do not dodge it.`;
+}
+
+/**
+ * A hidden note appended to the newest user message for the model only. Small
+ * local models drift into vague filler without a direct reminder at the end.
+ */
+export function buildReplyDirective(
+  charName: string,
+  userName: string,
+): string {
+  return `(OOC: Write ${charName}'s next reply now. Respond to the line above in 2 to 3 sentences. Answer what ${userName} said or did directly. Do not dodge, change the subject, or ask a clarifying question.)`;
 }
 
 export function estimateTokens(text: string): number {
@@ -3032,8 +3150,10 @@ export function trimToCompleteSentence(text: string): string {
 import { describe, expect, it } from "vitest";
 
 import {
+  buildReplyDirective,
   buildStopSequences,
   cleanReply,
+  ROLEPLAY_RULES,
   trimToCompleteSentence,
 } from "./roleplay";
 
@@ -3124,6 +3244,29 @@ describe("buildStopSequences", () => {
       "\nUser:",
       "<|im_end|>",
     ]);
+  });
+});
+
+describe("ROLEPLAY_RULES", () => {
+  it("tells the model to answer the current line instead of dodging", () => {
+    const rules = ROLEPLAY_RULES("Mara", "Ada");
+
+    expect(rules).toContain("Answer the moment:");
+    expect(rules).toContain(
+      "If Ada asks a direct question, answer it in your first spoken sentence.",
+    );
+    expect(rules).toContain("Guardedness changes the tone");
+    expect(rules).toContain("Do not sanitize it");
+  });
+});
+
+describe("buildReplyDirective", () => {
+  it("names the character and asks for a direct answer", () => {
+    const directive = buildReplyDirective("Mara", "Ada");
+
+    expect(directive).toContain("Write Mara's next reply now.");
+    expect(directive).toContain("Answer what Ada said or did directly.");
+    expect(directive).toContain("Do not dodge");
   });
 });
 ````
@@ -3223,8 +3366,9 @@ grep -ri "gradient" app components
 6. On a phone, the chat fills the screen with no outer card, the app header and tab bar are hidden, and the composer stays above the keyboard and safe area. The page itself must not pan upward when the keyboard opens.
 7. Send `*runs around*` and check that "runs around" renders in italics. Unmatched asterisks stay literal.
 8. Ask the character to stay in the current moment. The reply should continue the same topic instead of skipping ahead, changing location, or summarizing.
-9. Point `LLM_BASE_URL` at a wrong port and send. A toast appears and the draft is restored.
-10. Open an unknown chat UUID. The page returns 404.
-11. Delete a character with chats. The conversations disappear from `/chats`.
-12. Resize to 360px. The chat header and composer fit, tap targets are at least 44px, and there is no horizontal scroll.
-13. Toggle the theme. The neutral palette inverts and the choice persists in both the chat and the rest of the shell.
+9. Raise a mildly tense or intimate topic. The character should answer the line directly, even if the tone stays guarded. It should not change the subject, describe an unrelated object, or ask a clarifying question.
+10. Point `LLM_BASE_URL` at a wrong port and send. A toast appears and the draft is restored.
+11. Open an unknown chat UUID. The page returns 404.
+12. Delete a character with chats. The conversations disappear from `/chats`.
+13. Resize to 360px. The chat header and composer fit, tap targets are at least 44px, and there is no horizontal scroll.
+14. Toggle the theme. The neutral palette inverts and the choice persists in both the chat and the rest of the shell.

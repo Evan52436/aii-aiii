@@ -6,6 +6,12 @@ import { REPLY_MAX_TOKENS } from "@/lib/roleplay";
 const DEFAULT_MODEL = "koboldcpp";
 const REQUEST_TIMEOUT_MS = 55_000;
 
+// Small local models repeat the same safe fallback phrases when left alone.
+// These keep replies from looping back to the setting instead of the topic.
+const TOP_P = 0.9;
+const FREQUENCY_PENALTY = 0.4;
+const PRESENCE_PENALTY = 0.4;
+
 function hostOf(url: string): string {
   try {
     return new URL(url).host;
@@ -68,6 +74,9 @@ export async function callChatCompletion({
         messages,
         max_tokens: REPLY_MAX_TOKENS,
         temperature,
+        top_p: TOP_P,
+        frequency_penalty: FREQUENCY_PENALTY,
+        presence_penalty: PRESENCE_PENALTY,
         stop,
         stream: false,
       }),
