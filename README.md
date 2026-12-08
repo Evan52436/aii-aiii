@@ -192,7 +192,9 @@ in this order:
 
 1. `curl -i http://127.0.0.1:YOUR_PORT/v1/models` on the laptop. If this fails,
    the model server is not running or not listening on that port. A `401` here
-   means the server is up but requires an API key.
+   means the server is up but requires an API key. The app retries an
+   `ECONNREFUSED` connection for about 20 s, which covers a model that is still
+   loading, so a failure here means it is really down.
 2. `cloudflared tunnel info YOUR_TUNNEL` or the Zero Trust dashboard. The
    connector must be healthy.
 3. The ingress service must use `http://`, not `https://`, unless you actually
@@ -231,20 +233,33 @@ llama-server \
   --host 127.0.0.1 \
   --port 5001 \
   --api-key "YOUR_KEY" \
-  -c 8192 \
+  -c 4096 \
   -t 8 \
   -fa on \
   -np 1 \
+  -nr \
   --no-webui
 ```
 
 - `-c` must be at least `CONTEXT_BUDGET` plus `REPLY_MAX_TOKENS`. A prompt longer
   than the server context returns HTTP 400; llama-server does not truncate it.
+  `4096` fits a 1500-token budget and a 100-token reply; each extra 4096 of
+  context costs about 1 GiB of KV cache on an 8B.
+- `-nr` disables weight repacking. Repacking copies the quantized weights into a
+  faster layout, which is 3.2 GiB of anonymous memory for an 8B Q4. That pushed
+  the server to 8.7 GiB, the kernel evicted the mmap'd weights, and decode fell
+  from ~7 to ~2.5 tokens/s. Without it the server sits at about 5.4 GiB.
 - `-fa on` works on this build and is slightly faster than off at 2k context.
 - `-t 8` suits the 6 P-cores plus 4 E-cores. 6 to 16 threads stayed within 5% on
   a 4B model, so thread count is not a big lever here.
 - Measured decode speed on the upstream build: 4B Q4 `15.5` tokens/s, 7B Q6
   `7.7` tokens/s, 8B Q4 about `7` to `8` tokens/s.
+- **Check the power profile before blaming the model.** On this laptop `tuned`
+  was set to `laptop-battery-powersave`, which reported `platform_profile:
+  low-power`, `no_turbo: 1`, and pinned every core at 1.0 GHz under load. That
+  cut decode from ~7 to ~2.5 tokens/s and made prefill 2x slower. Run
+  `sudo tuned-adm profile throughput-performance` (or `balanced`) while
+  generating, and confirm with `cat /sys/firmware/acpi/platform_profile`.
 - Generation is memory-bandwidth bound. Every token streams the whole weight
   file, so an 8B Q4 (4.92 GB) at 7 tokens/s is about 34 GB/s. This DDR5 memory
   measured about 60 GB/s, so there is no spare bandwidth being wasted.

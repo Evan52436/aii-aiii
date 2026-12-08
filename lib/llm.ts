@@ -18,6 +18,27 @@ const TOP_P = 0.9;
 const FREQUENCY_PENALTY = 0.4;
 const PRESENCE_PENALTY = 0.4;
 
+// llama-server closes its port while it loads the weights, and an 8B on this
+// laptop takes several seconds to open it again. Without this, sending the first
+// message during that window fails instantly with ECONNREFUSED.
+const CONNECT_RETRIES = 10;
+const CONNECT_RETRY_DELAY_MS = 2_000;
+
+function isConnectionRefused(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const cause = (error as { cause?: unknown }).cause;
+  if (cause instanceof AggregateError) {
+    return cause.errors.some(
+      (inner) => (inner as { code?: unknown } | null)?.code === "ECONNREFUSED",
+    );
+  }
+  return (cause as { code?: unknown } | undefined)?.code === "ECONNREFUSED";
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function hostOf(url: string): string {
   try {
     return new URL(url).host;
@@ -69,7 +90,7 @@ export async function callChatCompletion({
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
-    const response = await fetch(`${baseUrl}/chat/completions`, {
+    const requestInit: RequestInit = {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -87,7 +108,26 @@ export async function callChatCompletion({
         stream: false,
       }),
       signal: controller.signal,
-    });
+    };
+
+    let response: Response | undefined;
+    for (let attempt = 1; attempt <= CONNECT_RETRIES; attempt += 1) {
+      try {
+        response = await fetch(`${baseUrl}/chat/completions`, requestInit);
+        break;
+      } catch (error) {
+        const retryable =
+          attempt < CONNECT_RETRIES &&
+          !controller.signal.aborted &&
+          isConnectionRefused(error);
+        if (!retryable) throw error;
+        await sleep(CONNECT_RETRY_DELAY_MS);
+      }
+    }
+
+    if (!response) {
+      throw new LlmError("Could not reach the model. Try again.", 502);
+    }
 
     const contentType = response.headers.get("content-type") ?? "";
     const host = hostOf(baseUrl);
