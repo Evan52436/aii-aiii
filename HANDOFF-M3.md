@@ -250,6 +250,12 @@ If the app runs on one machine and the model server on another on the same LAN,
 point `LLM_BASE_URL` at the LAN address and skip the tunnel entirely. Keep the
 server's `-c` above the budget plus the reply length either way.
 
+The model server binds to `127.0.0.1` by default, which only accepts connections
+from its own machine. When the app lives elsewhere, start it with
+`--host 0.0.0.0` and allow the port through the firewall, then use
+`LLM_BASE_URL=http://<laptop-lan-ip>:5001/v1`. Keep the API key set; exposing the
+port is still protected by it.
+
 ### How much history the model sees
 
 Nothing is deleted. Every message stays in the database and in the UI. The
