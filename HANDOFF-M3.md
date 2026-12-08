@@ -207,6 +207,40 @@ LLM_MODEL=your-model-name
 Keep the `/v1` suffix. The API key is sent as a Bearer token by the server-side
 route handler. Vercel must use HTTPS for the public tunnel URL.
 
+### If chat returns 502
+
+A `502` with an HTML body comes from Cloudflare, not from the Next.js app. Test
+the tunnel from another network:
+
+```bash
+curl -i https://your-tunnel.example.com/v1/models
+```
+
+If that also returns `502`, the tunnel or the local model server is down. Check
+in this order:
+
+1. `curl -i http://127.0.0.1:YOUR_PORT/v1/models` on the laptop. If this fails,
+   the model server is not running or not listening on that port. A `401` here
+   means the server is up but requires an API key.
+2. `cloudflared tunnel info YOUR_TUNNEL` or the Zero Trust dashboard. The
+   connector must be healthy.
+3. The ingress service must use `http://`, not `https://`, unless you actually
+   put a TLS proxy in front of the model.
+4. If cloudflared runs in Docker, `127.0.0.1` inside the container is the
+   container itself, not the laptop. Either run cloudflared with
+   `--network host` and use `http://127.0.0.1:YOUR_PORT`, or keep bridge
+   networking, bind the model to `0.0.0.0`, and use
+   `http://172.17.0.1:YOUR_PORT`. The error
+   `dial tcp 172.17.0.1:YOUR_PORT: connect: connection refused` means the
+   bridge gateway cannot reach the model.
+5. A quick tunnel (`cloudflared tunnel --url ...`) gets a new URL every restart.
+   Update `LLM_BASE_URL` in Vercel and redeploy when it changes.
+6. If the model returns `401`, set `LLM_API_KEY` in Vercel to the same key the
+   model server was started with, then redeploy. If it returns `404`, check that
+   `LLM_BASE_URL` ends with `/v1`.
+
+After the tunnel works, open `/chats/[id]` and send the message again.
+
 ## Auth and user identity
 
 There is no account system. The login is still the single shared password from
@@ -260,7 +294,10 @@ with HTTP `400`.
 The model is never called from the browser. `LLM_BASE_URL`, `LLM_API_KEY`, and
 `LLM_MODEL` are read on the server in `lib/llm.ts`. Chat replies are
 non-streaming in this milestone: the UI shows a waiting indicator, then renders
-the complete reply.
+the complete reply. Before sending, the stored greeting is folded into the
+system prompt and consecutive same-role messages are merged, so chat templates
+that require alternating `user`/`assistant` messages receive a valid user-first
+history.
 
 ## Database notes
 
@@ -1695,6 +1732,53 @@ export function fitHistoryToBudget({
   return selected.reverse();
 }
 
+/**
+ * Chat templates usually require the messages after the system prompt to
+ * alternate user/assistant and to start with user. The stored greeting is an
+ * assistant message, so move leading assistant messages into the system prompt
+ * and merge consecutive same-role messages.
+ */
+export function normalizePromptHistory({
+  systemPrompt,
+  history,
+}: {
+  systemPrompt: string;
+  history: PromptMessage[];
+}): { systemPrompt: string; history: PromptMessage[] } {
+  const opening: string[] = [];
+  let index = 0;
+
+  while (index < history.length && history[index].role === "assistant") {
+    const content = history[index].content.trim();
+    if (content) {
+      opening.push(content);
+    }
+    index += 1;
+  }
+
+  const merged: PromptMessage[] = [];
+  for (; index < history.length; index += 1) {
+    const message = history[index];
+    const last = merged.at(-1);
+
+    if (last && last.role === message.role) {
+      last.content = `${last.content}\n\n${message.content}`;
+    } else {
+      merged.push({ ...message });
+    }
+  }
+
+  const openingSection =
+    opening.length > 0
+      ? `\n\nThe conversation already opened with your message:\n${opening.join("\n\n")}`
+      : "";
+
+  return {
+    systemPrompt: `${systemPrompt}${openingSection}`,
+    history: merged,
+  };
+}
+
 export function buildPromptMessages({
   systemPrompt,
   history,
@@ -1706,14 +1790,15 @@ export function buildPromptMessages({
   budget: number;
   reserve?: number;
 }): CompletionMessage[] {
+  const normalized = normalizePromptHistory({ systemPrompt, history });
   const fitted = fitHistoryToBudget({
-    systemPrompt,
-    history,
+    systemPrompt: normalized.systemPrompt,
+    history: normalized.history,
     budget,
     reserve,
   });
 
-  return [{ role: "system", content: systemPrompt }, ...fitted];
+  return [{ role: "system", content: normalized.systemPrompt }, ...fitted];
 }
 
 export function parseContextBudget(value: string | undefined): number {
@@ -1735,6 +1820,7 @@ import {
   buildSystemPrompt,
   DEFAULT_CONTEXT_BUDGET,
   fitHistoryToBudget,
+  normalizePromptHistory,
   parseContextBudget,
   type PromptCharacter,
 } from "./chat-prompt";
@@ -1837,21 +1923,85 @@ describe("fitHistoryToBudget", () => {
   });
 });
 
+describe("normalizePromptHistory", () => {
+  it("moves a leading greeting into the system prompt", () => {
+    const normalized = normalizePromptHistory({
+      systemPrompt: "You are Mara.",
+      history: [
+        { role: "assistant", content: "*She looks up.* You are late." },
+        { role: "user", content: "The tide held me." },
+      ],
+    });
+
+    expect(normalized.history).toEqual([
+      { role: "user", content: "The tide held me." },
+    ]);
+    expect(normalized.systemPrompt).toContain(
+      "The conversation already opened with your message:",
+    );
+    expect(normalized.systemPrompt).toContain("*She looks up.* You are late.");
+  });
+
+  it("merges consecutive messages with the same role", () => {
+    const normalized = normalizePromptHistory({
+      systemPrompt: "You are Mara.",
+      history: [
+        { role: "user", content: "First." },
+        { role: "user", content: "Second." },
+        { role: "assistant", content: "I heard both." },
+      ],
+    });
+
+    expect(normalized.history).toEqual([
+      { role: "user", content: "First.\n\nSecond." },
+      { role: "assistant", content: "I heard both." },
+    ]);
+  });
+});
+
 describe("buildPromptMessages", () => {
-  it("prepends the system prompt to the fitted history", () => {
+  it("prepends the system prompt and keeps the history alternating", () => {
     const prompt = buildPromptMessages({
       systemPrompt: "You are Mara.",
       history: [
-        { role: "assistant", content: "a".repeat(400) },
+        { role: "assistant", content: "*She looks up.* You are late." },
         { role: "user", content: "Where is the harbour?" },
       ],
-      budget: 120,
+      budget: 500,
       reserve: 10,
     });
 
-    expect(prompt).toEqual([
-      { role: "system", content: "You are Mara." },
-      { role: "user", content: "Where is the harbour?" },
+    expect(prompt.map((message) => message.role)).toEqual([
+      "system",
+      "user",
+    ]);
+    expect(prompt[0].content).toContain("You are Mara.");
+    expect(prompt[0].content).toContain(
+      "The conversation already opened with your message:",
+    );
+    expect(prompt[1]).toEqual({
+      role: "user",
+      content: "Where is the harbour?",
+    });
+  });
+
+  it("starts with user when there is no greeting", () => {
+    const prompt = buildPromptMessages({
+      systemPrompt: "You are Mara.",
+      history: [
+        { role: "user", content: "Hello." },
+        { role: "assistant", content: "Hello." },
+        { role: "user", content: "Again." },
+      ],
+      budget: 500,
+      reserve: 10,
+    });
+
+    expect(prompt.map((message) => message.role)).toEqual([
+      "system",
+      "user",
+      "assistant",
+      "user",
     ]);
   });
 });
@@ -2157,6 +2307,24 @@ import { REPLY_MAX_TOKENS } from "@/lib/roleplay";
 const DEFAULT_MODEL = "koboldcpp";
 const REQUEST_TIMEOUT_MS = 55_000;
 
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "invalid LLM_BASE_URL";
+  }
+}
+
+function cleanErrorDetail(body: string): string {
+  return body
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+}
+
 export class LlmError extends Error {
   status: number;
 
@@ -2207,15 +2375,66 @@ export async function callChatCompletion({
       signal: controller.signal,
     });
 
+    const contentType = response.headers.get("content-type") ?? "";
+    const host = hostOf(baseUrl);
+
     if (!response.ok) {
-      const detail = (await response.text().catch(() => "")).slice(0, 300);
-      console.error("LLM request failed", response.status, detail);
+      const rawDetail = await response.text().catch(() => "");
+
+      console.error("LLM request failed", {
+        status: response.status,
+        host,
+        contentType,
+        detail: cleanErrorDetail(rawDetail),
+      });
+
+      if ([401, 403].includes(response.status)) {
+        throw new LlmError(
+          "The model rejected the API key. Check LLM_API_KEY and try again.",
+          502,
+        );
+      }
+
+      if (response.status === 404) {
+        throw new LlmError(
+          "The model endpoint was not found. Check that LLM_BASE_URL includes /v1.",
+          502,
+        );
+      }
+
+      if ([502, 503, 504].includes(response.status)) {
+        const where = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)
+          ? "local model server"
+          : "model server or its tunnel";
+        throw new LlmError(
+          `The ${where} is unreachable (${response.status}). Check that it is running, then try again.`,
+          502,
+        );
+      }
+
       throw new LlmError("The model did not answer. Try again.", 502);
     }
 
-    const data = (await response.json()) as {
+    const rawBody = await response.text();
+    let data: {
       choices?: Array<{ message?: { content?: unknown } }>;
     };
+
+    try {
+      data = JSON.parse(rawBody) as typeof data;
+    } catch {
+      console.error("LLM returned invalid JSON", {
+        status: response.status,
+        host,
+        contentType,
+        detail: cleanErrorDetail(rawBody),
+      });
+      throw new LlmError(
+        "The model endpoint returned an unexpected reply. Check LLM_BASE_URL and the tunnel.",
+        502,
+      );
+    }
+
     const content = data.choices?.[0]?.message?.content;
 
     if (typeof content !== "string" || content.trim().length === 0) {

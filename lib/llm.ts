@@ -6,6 +6,24 @@ import { REPLY_MAX_TOKENS } from "@/lib/roleplay";
 const DEFAULT_MODEL = "koboldcpp";
 const REQUEST_TIMEOUT_MS = 55_000;
 
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "invalid LLM_BASE_URL";
+  }
+}
+
+function cleanErrorDetail(body: string): string {
+  return body
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+}
+
 export class LlmError extends Error {
   status: number;
 
@@ -56,15 +74,66 @@ export async function callChatCompletion({
       signal: controller.signal,
     });
 
+    const contentType = response.headers.get("content-type") ?? "";
+    const host = hostOf(baseUrl);
+
     if (!response.ok) {
-      const detail = (await response.text().catch(() => "")).slice(0, 300);
-      console.error("LLM request failed", response.status, detail);
+      const rawDetail = await response.text().catch(() => "");
+
+      console.error("LLM request failed", {
+        status: response.status,
+        host,
+        contentType,
+        detail: cleanErrorDetail(rawDetail),
+      });
+
+      if ([401, 403].includes(response.status)) {
+        throw new LlmError(
+          "The model rejected the API key. Check LLM_API_KEY and try again.",
+          502,
+        );
+      }
+
+      if (response.status === 404) {
+        throw new LlmError(
+          "The model endpoint was not found. Check that LLM_BASE_URL includes /v1.",
+          502,
+        );
+      }
+
+      if ([502, 503, 504].includes(response.status)) {
+        const where = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)
+          ? "local model server"
+          : "model server or its tunnel";
+        throw new LlmError(
+          `The ${where} is unreachable (${response.status}). Check that it is running, then try again.`,
+          502,
+        );
+      }
+
       throw new LlmError("The model did not answer. Try again.", 502);
     }
 
-    const data = (await response.json()) as {
+    const rawBody = await response.text();
+    let data: {
       choices?: Array<{ message?: { content?: unknown } }>;
     };
+
+    try {
+      data = JSON.parse(rawBody) as typeof data;
+    } catch {
+      console.error("LLM returned invalid JSON", {
+        status: response.status,
+        host,
+        contentType,
+        detail: cleanErrorDetail(rawBody),
+      });
+      throw new LlmError(
+        "The model endpoint returned an unexpected reply. Check LLM_BASE_URL and the tunnel.",
+        502,
+      );
+    }
+
     const content = data.choices?.[0]?.message?.content;
 
     if (typeof content !== "string" || content.trim().length === 0) {

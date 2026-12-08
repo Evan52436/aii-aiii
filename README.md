@@ -143,6 +143,40 @@ LLM_MODEL=your-model-name
 Keep the `/v1` suffix. The API key is sent as a Bearer token by the server-side
 route handler. Vercel must use HTTPS for the public tunnel URL.
 
+### If chat returns 502
+
+A `502` with an HTML body comes from Cloudflare, not from the Next.js app. Test
+the tunnel from another network:
+
+```bash
+curl -i https://your-tunnel.example.com/v1/models
+```
+
+If that also returns `502`, the tunnel or the local model server is down. Check
+in this order:
+
+1. `curl -i http://127.0.0.1:YOUR_PORT/v1/models` on the laptop. If this fails,
+   the model server is not running or not listening on that port. A `401` here
+   means the server is up but requires an API key.
+2. `cloudflared tunnel info YOUR_TUNNEL` or the Zero Trust dashboard. The
+   connector must be healthy.
+3. The ingress service must use `http://`, not `https://`, unless you actually
+   put a TLS proxy in front of the model.
+4. If cloudflared runs in Docker, `127.0.0.1` inside the container is the
+   container itself, not the laptop. Either run cloudflared with
+   `--network host` and use `http://127.0.0.1:YOUR_PORT`, or keep bridge
+   networking, bind the model to `0.0.0.0`, and use
+   `http://172.17.0.1:YOUR_PORT`. The error
+   `dial tcp 172.17.0.1:YOUR_PORT: connect: connection refused` means the
+   bridge gateway cannot reach the model.
+5. A quick tunnel (`cloudflared tunnel --url ...`) gets a new URL every restart.
+   Update `LLM_BASE_URL` in Vercel and redeploy when it changes.
+6. If the model returns `401`, set `LLM_API_KEY` in Vercel to the same key the
+   model server was started with, then redeploy. If it returns `404`, check that
+   `LLM_BASE_URL` ends with `/v1`.
+
+After the tunnel works, open `/chats/[id]` and send the message again.
+
 ## Auth and user identity
 
 There is no account system. The login is still the single shared password from
@@ -196,7 +230,10 @@ with HTTP `400`.
 The model is never called from the browser. `LLM_BASE_URL`, `LLM_API_KEY`, and
 `LLM_MODEL` are read on the server in `lib/llm.ts`. Chat replies are
 non-streaming in this milestone: the UI shows a waiting indicator, then renders
-the complete reply.
+the complete reply. Before sending, the stored greeting is folded into the
+system prompt and consecutive same-role messages are merged, so chat templates
+that require alternating `user`/`assistant` messages receive a valid user-first
+history.
 
 ## Database notes
 

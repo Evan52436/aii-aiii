@@ -120,6 +120,53 @@ export function fitHistoryToBudget({
   return selected.reverse();
 }
 
+/**
+ * Chat templates usually require the messages after the system prompt to
+ * alternate user/assistant and to start with user. The stored greeting is an
+ * assistant message, so move leading assistant messages into the system prompt
+ * and merge consecutive same-role messages.
+ */
+export function normalizePromptHistory({
+  systemPrompt,
+  history,
+}: {
+  systemPrompt: string;
+  history: PromptMessage[];
+}): { systemPrompt: string; history: PromptMessage[] } {
+  const opening: string[] = [];
+  let index = 0;
+
+  while (index < history.length && history[index].role === "assistant") {
+    const content = history[index].content.trim();
+    if (content) {
+      opening.push(content);
+    }
+    index += 1;
+  }
+
+  const merged: PromptMessage[] = [];
+  for (; index < history.length; index += 1) {
+    const message = history[index];
+    const last = merged.at(-1);
+
+    if (last && last.role === message.role) {
+      last.content = `${last.content}\n\n${message.content}`;
+    } else {
+      merged.push({ ...message });
+    }
+  }
+
+  const openingSection =
+    opening.length > 0
+      ? `\n\nThe conversation already opened with your message:\n${opening.join("\n\n")}`
+      : "";
+
+  return {
+    systemPrompt: `${systemPrompt}${openingSection}`,
+    history: merged,
+  };
+}
+
 export function buildPromptMessages({
   systemPrompt,
   history,
@@ -131,14 +178,15 @@ export function buildPromptMessages({
   budget: number;
   reserve?: number;
 }): CompletionMessage[] {
+  const normalized = normalizePromptHistory({ systemPrompt, history });
   const fitted = fitHistoryToBudget({
-    systemPrompt,
-    history,
+    systemPrompt: normalized.systemPrompt,
+    history: normalized.history,
     budget,
     reserve,
   });
 
-  return [{ role: "system", content: systemPrompt }, ...fitted];
+  return [{ role: "system", content: normalized.systemPrompt }, ...fitted];
 }
 
 export function parseContextBudget(value: string | undefined): number {

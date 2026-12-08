@@ -5,6 +5,7 @@ import {
   buildSystemPrompt,
   DEFAULT_CONTEXT_BUDGET,
   fitHistoryToBudget,
+  normalizePromptHistory,
   parseContextBudget,
   type PromptCharacter,
 } from "./chat-prompt";
@@ -107,21 +108,85 @@ describe("fitHistoryToBudget", () => {
   });
 });
 
+describe("normalizePromptHistory", () => {
+  it("moves a leading greeting into the system prompt", () => {
+    const normalized = normalizePromptHistory({
+      systemPrompt: "You are Mara.",
+      history: [
+        { role: "assistant", content: "*She looks up.* You are late." },
+        { role: "user", content: "The tide held me." },
+      ],
+    });
+
+    expect(normalized.history).toEqual([
+      { role: "user", content: "The tide held me." },
+    ]);
+    expect(normalized.systemPrompt).toContain(
+      "The conversation already opened with your message:",
+    );
+    expect(normalized.systemPrompt).toContain("*She looks up.* You are late.");
+  });
+
+  it("merges consecutive messages with the same role", () => {
+    const normalized = normalizePromptHistory({
+      systemPrompt: "You are Mara.",
+      history: [
+        { role: "user", content: "First." },
+        { role: "user", content: "Second." },
+        { role: "assistant", content: "I heard both." },
+      ],
+    });
+
+    expect(normalized.history).toEqual([
+      { role: "user", content: "First.\n\nSecond." },
+      { role: "assistant", content: "I heard both." },
+    ]);
+  });
+});
+
 describe("buildPromptMessages", () => {
-  it("prepends the system prompt to the fitted history", () => {
+  it("prepends the system prompt and keeps the history alternating", () => {
     const prompt = buildPromptMessages({
       systemPrompt: "You are Mara.",
       history: [
-        { role: "assistant", content: "a".repeat(400) },
+        { role: "assistant", content: "*She looks up.* You are late." },
         { role: "user", content: "Where is the harbour?" },
       ],
-      budget: 120,
+      budget: 500,
       reserve: 10,
     });
 
-    expect(prompt).toEqual([
-      { role: "system", content: "You are Mara." },
-      { role: "user", content: "Where is the harbour?" },
+    expect(prompt.map((message) => message.role)).toEqual([
+      "system",
+      "user",
+    ]);
+    expect(prompt[0].content).toContain("You are Mara.");
+    expect(prompt[0].content).toContain(
+      "The conversation already opened with your message:",
+    );
+    expect(prompt[1]).toEqual({
+      role: "user",
+      content: "Where is the harbour?",
+    });
+  });
+
+  it("starts with user when there is no greeting", () => {
+    const prompt = buildPromptMessages({
+      systemPrompt: "You are Mara.",
+      history: [
+        { role: "user", content: "Hello." },
+        { role: "assistant", content: "Hello." },
+        { role: "user", content: "Again." },
+      ],
+      budget: 500,
+      reserve: 10,
+    });
+
+    expect(prompt.map((message) => message.role)).toEqual([
+      "system",
+      "user",
+      "assistant",
+      "user",
     ]);
   });
 });
