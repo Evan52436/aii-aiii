@@ -20,6 +20,20 @@ export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Removes a leading character label and any stop token the model echoed back.
+ * The roleplay rules forbid name labels, but small local models still add them.
+ */
+export function cleanReply(text: string, charName: string): string {
+  const withoutStop = text.replace(/<\|im_end\|>/g, "").trim();
+  const label = new RegExp(`^${escapeRegExp(charName)}\\s*:\\s*`, "i");
+  return trimToCompleteSentence(withoutStop.replace(label, "").trim()).trim();
+}
+
 const CLOSING_CHARACTERS = new Set(["*", '"', "”", "’", "'", ")"]);
 
 function consumeClosingCharacters(text: string, start: number) {

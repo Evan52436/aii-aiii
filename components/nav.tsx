@@ -2,6 +2,7 @@
 
 import {
   Home,
+  MessagesSquare,
   Plus,
   Users,
   type LucideIcon,
@@ -22,6 +23,7 @@ type NavItem = {
 
 const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Home", icon: Home },
+  { href: "/chats", label: "Chats", icon: MessagesSquare },
   { href: "/create", label: "Create", icon: Plus },
   { href: "/characters", label: "My Characters", icon: Users },
 ];
@@ -89,7 +91,7 @@ export function MobileTabBar() {
       aria-label="Main"
       className="fixed inset-x-0 bottom-0 z-40 border-t border-neutral-800 bg-neutral-950 pb-[env(safe-area-inset-bottom)] md:hidden"
     >
-      <ul className="grid grid-cols-3">
+      <ul className="grid grid-cols-4">
         {NAV_ITEMS.map((item) => {
           const active = isActive(pathname, item.href);
           const Icon = item.icon;

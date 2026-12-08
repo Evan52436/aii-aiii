@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { CharacterActions } from "@/components/character-actions";
+import { StartChatButton } from "@/components/start-chat-button";
 import { Avatar } from "@/components/ui/avatar";
-import { Button, ButtonLink } from "@/components/ui/button";
+import { ButtonLink } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Tag } from "@/components/ui/tag";
 import { getCurrentUserId } from "@/lib/auth";
@@ -62,19 +63,7 @@ export default async function CharacterDetailPage({
       </div>
 
       <div className="mt-6 flex flex-wrap items-center gap-3 border-y border-neutral-800 py-4">
-        <span title="Chat arrives in the next milestone">
-          <Button
-            type="button"
-            disabled
-            aria-label="Chat (available in the next milestone)"
-            aria-describedby="chat-availability"
-          >
-            Chat
-          </Button>
-        </span>
-        <span id="chat-availability" className="sr-only">
-          Chat arrives in the next milestone.
-        </span>
+        <StartChatButton characterId={character.id} />
         {character.is_owner ? (
           <ButtonLink
             href={`/characters/${character.id}/edit`}

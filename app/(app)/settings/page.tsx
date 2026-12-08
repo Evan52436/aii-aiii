@@ -59,8 +59,9 @@ export default function SettingsPage() {
             Chat defaults
           </h2>
           <p className="mt-1 text-sm leading-6 text-muted">
-            Display name, your persona, temperature, and max tokens will be
-            saved here.
+            Chat uses the display name, your persona, and temperature stored in
+            user settings. Until this form exists, a missing row falls back to
+            &quot;User&quot;, an empty persona, and 0.9.
           </p>
           <p className="mt-3 text-sm text-muted">
             Editing arrives with the chat settings drawer.

@@ -4,31 +4,40 @@ A character chat app with a neutral, editorial shell. You write characters, give
 them a persona, and talk to them. The model runs on hardware you control and is
 reached through an OpenAI-compatible endpoint.
 
-This repository is being built in milestones. **Milestone 2 is complete:**
-characters can be created, edited, duplicated, searched, filtered, and deleted.
-Chat, profile login, swipes, import/export, and rate limiting arrive later.
+This repository is being built in milestones. **Milestone 3 is complete:**
+characters can be created and managed, and you can start a chat, send messages,
+and keep the conversation history. Profile login, swipes, import/export, and
+rate limiting arrive later.
 
 ## What works right now
 
 - Next.js App Router, TypeScript strict mode, Tailwind CSS
 - Neutral black-and-white UI with a working light mode, persisted in
   `localStorage`
-- Desktop icon rail and mobile bottom tab bar: Home, Create, My Characters
+- Desktop icon rail and mobile bottom tab bar: Home, Chats, Create, My
+  Characters
 - `/` Discover: public characters plus the current user's characters
 - `/characters` My Characters: only the current user's characters
 - `/create` character form with shared client/API validation
 - `/characters/[id]` detail page with avatar, tagline, description, tags, and a
-  disabled Chat button for the next milestone
+  Chat button that starts a conversation
 - `/characters/[id]/edit` edit form, reusing the create form
 - Duplicate character, delete with a custom confirmation modal, search by name,
   and tag filtering
 - Live persona token estimate (`chars / 4`), greeting length warning, and field
   hints/placeholders
+- `/chats` conversation list with the latest reply and updated date
+- `/chats/[id]` chat screen with saved history, greeting, optimistic send, and a
+  waiting indicator while the model answers
+- Server-side prompt assembly with roleplay rules, character sheet, example
+  dialogue, user persona, and a token budget that drops the oldest messages
+- Stop sequences, reply cleanup, and non-streaming OpenAI-compatible chat calls
 - Toast notifications, skeleton loaders, and empty states with calls to action
 - Password gate with a signed, httpOnly session cookie verified in middleware
 - Postgres schema and migrations for `users`, `characters`, `chats`,
   `messages`, and `user_settings`
-- Roleplay helpers and Vitest tests for response trimming
+- Roleplay and prompt helpers with Vitest coverage for trimming, reply cleanup,
+  prompt assembly, and history fitting
 
 ## Requirements
 
@@ -41,7 +50,7 @@ Chat, profile login, swipes, import/export, and rate limiting arrive later.
 ```bash
 npm install
 cp .env.example .env.local
-# Fill DATABASE_URL, APP_PASSWORD, and optionally DEV_USER_ID in .env.local
+# Fill DATABASE_URL, APP_PASSWORD, LLM_BASE_URL, and optionally DEV_USER_ID
 npm run db:migrate
 npm run dev
 ```
@@ -73,9 +82,9 @@ bun run dev -- --port 4173
 npm run test
 ```
 
-Vitest covers `trimToCompleteSentence` in `lib/roleplay.test.ts`, including
-complete text, mid-sentence cuts, italics, ellipses, quotes, empty input, and
-decimal numbers.
+Vitest covers `lib/roleplay.test.ts` (sentence trimming, reply cleanup, echoed
+stop tokens) and `lib/chat-prompt.test.ts` (system prompt sections,
+placeholders, history fitting, newest-message retention, and budget parsing).
 
 ## Deployment to Vercel
 
@@ -85,6 +94,10 @@ decimal numbers.
    ```bash
    DATABASE_URL="postgresql://...no-pooler.../neondb?sslmode=require" npm run db:migrate
    ```
+   Verify the same database and schema with
+   `select to_regclass('public.users'), to_regclass('public.chats');`. The Neon
+   SQL editor has its own branch selector, so make sure it points at the branch
+   used by Vercel's `DATABASE_URL`.
 4. Import the repo at https://vercel.com/new. The Next.js preset is detected
    automatically.
 5. Add the environment variables below in **Project → Settings → Environment
@@ -98,14 +111,16 @@ Environment variable changes require a new deployment.
 | --- | --- |
 | `DATABASE_URL` | Postgres connection string. Use the **pooled** Neon URL on Vercel |
 | `APP_PASSWORD` | Unlocks the app and signs the session cookie |
-| `DEV_USER_ID` | Optional UUID for the M2 local user. Defaults to a fixed UUID |
+| `DEV_USER_ID` | Optional UUID for the local user. Defaults to a fixed UUID |
 | `LLM_BASE_URL` | OpenAI-compatible base URL including `/v1` |
 | `LLM_API_KEY` | The local server's API key |
 | `LLM_MODEL` | Model name sent to `/chat/completions` |
 | `CONTEXT_BUDGET` | Prompt token budget, default `6000` |
 
-The LLM variables are not used by the current character pages yet. They are
-ready for the chat milestone.
+The LLM variables are required for chat. If `LLM_BASE_URL` is missing, the chat
+screen still loads but sending a message returns a clear configuration error.
+Because Vercel cannot reach your machine's `localhost`, production chat needs a
+public tunnel or a hosted OpenAI-compatible endpoint.
 
 ### Local model through a tunnel
 
@@ -131,7 +146,8 @@ route handler. Vercel must use HTTPS for the public tunnel URL.
 ## Auth and user identity
 
 There is no account system. The login is still the single shared password from
-milestone 1. The data layer is prepared for profile-only login in milestone 3.
+milestone 1, and the chat milestone keeps that gate. The data layer is prepared
+for profile-only login in a later milestone.
 
 Every server page and route handler calls `getCurrentUserId()` in `lib/auth.ts`.
 For now it returns `DEV_USER_ID` or a fixed fallback UUID and ensures a matching
@@ -146,7 +162,8 @@ The contract is enforced everywhere:
 - A user id is **never** accepted from the request body, query string, headers,
   or form.
 
-In milestone 3, only `getCurrentUserId()` and the login page need to change.
+When profile login lands, only `getCurrentUserId()` and the login page need to
+change.
 
 ## Character API
 
@@ -167,6 +184,20 @@ Validation is shared by the form and API through
 
 with HTTP `400`.
 
+## Chat API
+
+| Route | Method | Behavior |
+| --- | --- | --- |
+| `/api/chats` | `GET` | Calls `getCurrentUserId()` and returns only that user's chats, newest first. |
+| `/api/chats` | `POST` | Accepts `{ "character_id": "..." }`. The character must be public or owned by the current user. Creates the chat and inserts the greeting as the first assistant message. |
+| `/api/chats/[id]` | `GET` | Calls `getCurrentUserId()` and returns the chat only when `id AND user_id` match; 404 otherwise. |
+| `/api/chats/[id]/messages` | `POST` | Calls `getCurrentUserId()`, loads the owned chat, validates the message, assembles the prompt, calls the model server-side, and saves the user message and reply in one transaction. |
+
+The model is never called from the browser. `LLM_BASE_URL`, `LLM_API_KEY`, and
+`LLM_MODEL` are read on the server in `lib/llm.ts`. Chat replies are
+non-streaming in this milestone: the UI shows a waiting indicator, then renders
+the complete reply.
+
 ## Database notes
 
 - `users` was added in milestone 2. `getCurrentUserId()` inserts the row with
@@ -177,6 +208,9 @@ with HTTP `400`.
   currently selected swipe. Both are in place for regenerate support.
 - `messages` also carries `user_id`. The column list in the original brief does
   not show it, but the "user_id on all tables" rule wins.
+- Chat prompt assembly reads `user_settings` for the display name, user persona,
+  and temperature. Until the settings editor exists, a missing row falls back to
+  `"User"`, an empty persona, and `0.9`.
 - Per-chat generation settings are not stored yet. `user_settings` holds the
   user defaults; the per-chat drawer arrives in milestone 4.
 - The migrations use `gen_random_uuid()`, available on Postgres 13 and newer,
@@ -196,7 +230,7 @@ with HTTP `400`.
 - **Type:** Fraunces for names and page titles, DM Sans for UI text. Both are
   self-hosted through Fontsource.
 - **Icons:** Lucide glyphs chosen for literal meaning.
-- **Mobile:** three-item bottom tab bar, 44px+ tap targets, safe-area padding,
+- **Mobile:** four-item bottom tab bar, 44px+ tap targets, safe-area padding,
   no horizontal scroll at 360px.
 
 ## Project layout
@@ -207,15 +241,18 @@ app/
     page.tsx            Discover
     characters/         My Characters, detail, edit
     create/             character form
-    chats/              placeholder for milestone 3
+    chats/              conversation list and chat screen
     settings/           placeholder for milestone 4
   api/
     auth/               login and logout
     characters/         character CRUD
+    chats/              chat list, chat detail, send message
   login/                password gate
   globals.css           theme tokens and base styles
 components/
   character-*.tsx       card, browser, form, actions
+  chat-view.tsx         chat history, composer, waiting indicator
+  start-chat-button.tsx creates a chat from a character page
   ui/                   Button, Input, Textarea, Card, Modal, Toast, Skeleton,
                         Tag, Avatar
   nav.tsx               desktop rail and mobile tab bar
@@ -226,6 +263,12 @@ lib/
   character-schema.ts   shared Zod validation
   characters.ts         DTO mapping and pure helpers
   characters-data.ts    server-only character queries
+  chat-schema.ts        shared chat message validation
+  chat-prompt.ts        system prompt and history budget assembly
+  chats.ts              chat DTO types
+  chats-data.ts         server-only chat and message queries
+  llm.ts                server-only OpenAI-compatible chat call
+  user-profile.ts       display name, persona, and generation defaults
   roleplay.ts           prompt rules, stop sequences, token estimate, trimmer
   db/schema.ts          Drizzle schema
   db/index.ts           Postgres client
@@ -251,19 +294,31 @@ middleware.ts           redirects unauthenticated requests
    returns 404. Public characters are readable.
 10. Check `/characters` shows only your characters, while `/` shows public plus
     yours.
-11. Resize to 360px. The bottom tab bar has three items, tap targets are at
-    least 44px, and there is no horizontal scroll.
-12. Tab through the shell and the form. Focus is visible and neutral.
-13. Toggle the theme. The neutral palette inverts and the choice persists.
-14. Run `npm run test`, `npx tsc --noEmit`, and `npm run build`.
-15. Run `grep -ri "gradient" app components` and confirm it returns nothing.
+11. Open a character and press Chat. A chat is created, the greeting appears,
+    and the conversation shows up in `/chats`.
+12. Send a message. The waiting indicator appears, the reply renders when the
+    model finishes, and a reload keeps both messages in order.
+13. Press Enter to send and Shift+Enter for a newline. The send button stays
+    disabled for an empty message.
+14. Point `LLM_BASE_URL` at a wrong port and send a message. An error toast
+    appears and the typed message is restored.
+15. Open a chat that belongs to the current user, then try a random chat UUID.
+    Owned chats load; unknown ids return 404.
+16. Delete a character that has chats. Its conversations disappear from
+    `/chats` through the cascade.
+17. Resize to 360px. The bottom tab bar has four items, tap targets are at least
+    44px, and there is no horizontal scroll.
+18. Tab through the shell and the chat composer. Focus is visible and neutral.
+19. Toggle the theme. The neutral palette inverts and the choice persists.
+20. Run `npm run test`, `npx tsc --noEmit`, and `npm run build`.
+21. Run `grep -ri "gradient" app components` and confirm it returns nothing.
 
 ## Not in this milestone
 
-- Chat, streaming, prompt assembly, truncation, and stop sequence wiring
+- Streaming replies, regenerate, swipes, continue, stop, and the history sidebar
 - Password-profile login and the users/profile flow
-- Regenerate, swipes, continue, stop, and the history sidebar
-- Settings drawer, `/api/health`, and chat rate limiting
+- Per-chat generation settings, the settings editor, `/api/health`, and chat
+  rate limiting
 - Character Card import/export and avatar file upload
 - Seed data, Playwright smoke test, and the full deploy checklist
 

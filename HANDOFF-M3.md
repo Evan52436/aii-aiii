@@ -1,0 +1,2560 @@
+# Greenroom — Milestone 3 handoff
+
+Generated from the working tree. Chat core: chat list, chat screen, message persistence, prompt assembly, stop sequences, non-streaming replies, and tests. Profile login, streaming, regenerate/swipes, settings, import/export, and rate limiting remain out of scope.
+
+## File tree
+
+- `.env.example`
+- `README.md`
+- `app/(app)/characters/[id]/page.tsx`
+- `app/(app)/chats/page.tsx`
+- `app/(app)/chats/[id]/page.tsx`
+- `app/(app)/chats/loading.tsx`
+- `app/(app)/chats/[id]/loading.tsx`
+- `app/(app)/settings/page.tsx`
+- `app/api/chats/route.ts`
+- `app/api/chats/[id]/route.ts`
+- `app/api/chats/[id]/messages/route.ts`
+- `components/chat-view.tsx`
+- `components/nav.tsx`
+- `components/start-chat-button.tsx`
+- `lib/auth.ts`
+- `lib/chat-prompt.ts`
+- `lib/chat-prompt.test.ts`
+- `lib/chat-schema.ts`
+- `lib/chats.ts`
+- `lib/chats-data.ts`
+- `lib/llm.ts`
+- `lib/roleplay.ts`
+- `lib/roleplay.test.ts`
+- `lib/user-profile.ts`
+- `vitest.config.mts`
+
+No database migration was added in M3. The `chats`, `messages`, and `user_settings` tables already exist in `drizzle/0000_cuddly_killer_shrike.sql`; `users` is in `drizzle/0001_happy_lockheed.sql`.
+
+## Full files
+
+### `.env.example`
+
+````text
+# path: .env.example
+# Postgres connection string. Neon: copy the pooled connection string.
+DATABASE_URL=postgresql://user:password@host/dbname?sslmode=require
+
+# The single password that unlocks this deployment. Also signs the session cookie.
+# Use a long random value in production.
+APP_PASSWORD=change-me
+
+# Local user id. Must be a UUID. Chat uses this user until profile login lands
+# in a later milestone. The matching users row is created on first use.
+DEV_USER_ID=00000000-0000-4000-8000-000000000001
+
+# Required for chat. Local KoboldCpp, or the public tunnel URL when deployed.
+# Keep the /v1 suffix.
+LLM_BASE_URL=http://localhost:5001/v1
+LLM_API_KEY=
+LLM_MODEL=koboldcpp
+# Prompt token budget shared by the system prompt and recent history.
+CONTEXT_BUDGET=6000
+````
+
+### `README.md`
+
+````text
+<!-- path: README.md -->
+# Greenroom
+
+A character chat app with a neutral, editorial shell. You write characters, give
+them a persona, and talk to them. The model runs on hardware you control and is
+reached through an OpenAI-compatible endpoint.
+
+This repository is being built in milestones. **Milestone 3 is complete:**
+characters can be created and managed, and you can start a chat, send messages,
+and keep the conversation history. Profile login, swipes, import/export, and
+rate limiting arrive later.
+
+## What works right now
+
+- Next.js App Router, TypeScript strict mode, Tailwind CSS
+- Neutral black-and-white UI with a working light mode, persisted in
+  `localStorage`
+- Desktop icon rail and mobile bottom tab bar: Home, Chats, Create, My
+  Characters
+- `/` Discover: public characters plus the current user's characters
+- `/characters` My Characters: only the current user's characters
+- `/create` character form with shared client/API validation
+- `/characters/[id]` detail page with avatar, tagline, description, tags, and a
+  Chat button that starts a conversation
+- `/characters/[id]/edit` edit form, reusing the create form
+- Duplicate character, delete with a custom confirmation modal, search by name,
+  and tag filtering
+- Live persona token estimate (`chars / 4`), greeting length warning, and field
+  hints/placeholders
+- `/chats` conversation list with the latest reply and updated date
+- `/chats/[id]` chat screen with saved history, greeting, optimistic send, and a
+  waiting indicator while the model answers
+- Server-side prompt assembly with roleplay rules, character sheet, example
+  dialogue, user persona, and a token budget that drops the oldest messages
+- Stop sequences, reply cleanup, and non-streaming OpenAI-compatible chat calls
+- Toast notifications, skeleton loaders, and empty states with calls to action
+- Password gate with a signed, httpOnly session cookie verified in middleware
+- Postgres schema and migrations for `users`, `characters`, `chats`,
+  `messages`, and `user_settings`
+- Roleplay and prompt helpers with Vitest coverage for trimming, reply cleanup,
+  prompt assembly, and history fitting
+
+## Requirements
+
+- Node.js 20 or newer
+- A Postgres database (Neon is the intended host)
+- An OpenAI-compatible local model server, such as OpenVINO or KoboldCpp
+
+## Local development
+
+```bash
+npm install
+cp .env.example .env.local
+# Fill DATABASE_URL, APP_PASSWORD, LLM_BASE_URL, and optionally DEV_USER_ID
+npm run db:migrate
+npm run dev
+```
+
+Open http://localhost:3000. The first request redirects to `/login`. Enter the
+value you put in `APP_PASSWORD`.
+
+Run the migrations whenever the schema changes. Both migrations are committed
+under `drizzle/`:
+
+- `0000_cuddly_killer_shrike.sql` — characters, chats, messages, settings
+- `0001_happy_lockheed.sql` — users
+
+Run `npm run db:generate` only after changing `lib/db/schema.ts`.
+
+### Bun
+
+Bun works for local development too:
+
+```bash
+bun install
+bun run db:migrate
+bun run dev -- --port 4173
+```
+
+## Tests
+
+```bash
+npm run test
+```
+
+Vitest covers `lib/roleplay.test.ts` (sentence trimming, reply cleanup, echoed
+stop tokens) and `lib/chat-prompt.test.ts` (system prompt sections,
+placeholders, history fitting, newest-message retention, and budget parsing).
+
+## Deployment to Vercel
+
+1. Push the repository to GitHub.
+2. Create a Neon project and copy both connection strings.
+3. Run the migration against Neon's **direct** URL:
+   ```bash
+   DATABASE_URL="postgresql://...no-pooler.../neondb?sslmode=require" npm run db:migrate
+   ```
+   Verify the same database and schema with
+   `select to_regclass('public.users'), to_regclass('public.chats');`. The Neon
+   SQL editor has its own branch selector, so make sure it points at the branch
+   used by Vercel's `DATABASE_URL`.
+4. Import the repo at https://vercel.com/new. The Next.js preset is detected
+   automatically.
+5. Add the environment variables below in **Project → Settings → Environment
+   Variables**. Use the Neon **pooled** URL for `DATABASE_URL`.
+6. Deploy.
+7. Add your domain under **Settings → Domains**.
+
+Environment variable changes require a new deployment.
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Postgres connection string. Use the **pooled** Neon URL on Vercel |
+| `APP_PASSWORD` | Unlocks the app and signs the session cookie |
+| `DEV_USER_ID` | Optional UUID for the local user. Defaults to a fixed UUID |
+| `LLM_BASE_URL` | OpenAI-compatible base URL including `/v1` |
+| `LLM_API_KEY` | The local server's API key |
+| `LLM_MODEL` | Model name sent to `/chat/completions` |
+| `CONTEXT_BUDGET` | Prompt token budget, default `6000` |
+
+The LLM variables are required for chat. If `LLM_BASE_URL` is missing, the chat
+screen still loads but sending a message returns a clear configuration error.
+Because Vercel cannot reach your machine's `localhost`, production chat needs a
+public tunnel or a hosted OpenAI-compatible endpoint.
+
+### Local model through a tunnel
+
+Vercel cannot reach `localhost` or a private LAN address. Expose the local
+OpenAI-compatible server through Cloudflare Tunnel or Tailscale Funnel:
+
+```bash
+cloudflared tunnel --url http://127.0.0.1:YOUR_PORT
+```
+
+Or with a named tunnel, point the ingress service at
+`http://127.0.0.1:YOUR_PORT`. Then set:
+
+```env
+LLM_BASE_URL=https://ai.example.com/v1
+LLM_API_KEY=your-api-key
+LLM_MODEL=your-model-name
+```
+
+Keep the `/v1` suffix. The API key is sent as a Bearer token by the server-side
+route handler. Vercel must use HTTPS for the public tunnel URL.
+
+## Auth and user identity
+
+There is no account system. The login is still the single shared password from
+milestone 1, and the chat milestone keeps that gate. The data layer is prepared
+for profile-only login in a later milestone.
+
+Every server page and route handler calls `getCurrentUserId()` in `lib/auth.ts`.
+For now it returns `DEV_USER_ID` or a fixed fallback UUID and ensures a matching
+row exists in `users`.
+
+The contract is enforced everywhere:
+
+- **My reads:** `WHERE user_id = :userId`
+- **Owned writes:** `WHERE id = :id AND user_id = :userId`, returning 404 when
+  no row matches
+- **Public reads:** `WHERE visibility = 'public' OR user_id = :userId`
+- A user id is **never** accepted from the request body, query string, headers,
+  or form.
+
+When profile login lands, only `getCurrentUserId()` and the login page need to
+change.
+
+## Character API
+
+| Route | Method | Enforcement |
+| --- | --- | --- |
+| `/api/characters` | `GET` | Calls `getCurrentUserId()`. Returns `public OR mine`; `?mine=1` returns mine only. Optional `?q=` name search and `?tag=` filter. |
+| `/api/characters` | `POST` | Calls `getCurrentUserId()`. Inserts with that id; body `user_id` is stripped by validation. |
+| `/api/characters/[id]` | `GET` | Calls `getCurrentUserId()`. Returns `public OR mine`; 404 for private characters owned by someone else. |
+| `/api/characters/[id]` | `PUT` | Calls `getCurrentUserId()`. Updates only `WHERE id = :id AND user_id = :userId`; 404 if no row. |
+| `/api/characters/[id]` | `DELETE` | Calls `getCurrentUserId()`. Deletes only `WHERE id = :id AND user_id = :userId`; 404 if no row. |
+
+Validation is shared by the form and API through
+`lib/character-schema.ts`. Invalid input returns:
+
+```json
+{ "error": "Some fields need attention.", "fields": { "name": "Name is required." } }
+```
+
+with HTTP `400`.
+
+## Chat API
+
+| Route | Method | Behavior |
+| --- | --- | --- |
+| `/api/chats` | `GET` | Calls `getCurrentUserId()` and returns only that user's chats, newest first. |
+| `/api/chats` | `POST` | Accepts `{ "character_id": "..." }`. The character must be public or owned by the current user. Creates the chat and inserts the greeting as the first assistant message. |
+| `/api/chats/[id]` | `GET` | Calls `getCurrentUserId()` and returns the chat only when `id AND user_id` match; 404 otherwise. |
+| `/api/chats/[id]/messages` | `POST` | Calls `getCurrentUserId()`, loads the owned chat, validates the message, assembles the prompt, calls the model server-side, and saves the user message and reply in one transaction. |
+
+The model is never called from the browser. `LLM_BASE_URL`, `LLM_API_KEY`, and
+`LLM_MODEL` are read on the server in `lib/llm.ts`. Chat replies are
+non-streaming in this milestone: the UI shows a waiting indicator, then renders
+the complete reply.
+
+## Database notes
+
+- `users` was added in milestone 2. `getCurrentUserId()` inserts the row with
+  `ON CONFLICT DO NOTHING`.
+- `characters` carries the persona, greeting, example dialogue, tags, avatar
+  URL, visibility, and timestamps.
+- `messages.parent_id` points at another message, and `is_active` marks the
+  currently selected swipe. Both are in place for regenerate support.
+- `messages` also carries `user_id`. The column list in the original brief does
+  not show it, but the "user_id on all tables" rule wins.
+- Chat prompt assembly reads `user_settings` for the display name, user persona,
+  and temperature. Until the settings editor exists, a missing row falls back to
+  `"User"`, an empty persona, and `0.9`.
+- Per-chat generation settings are not stored yet. `user_settings` holds the
+  user defaults; the per-chat drawer arrives in milestone 4.
+- The migrations use `gen_random_uuid()`, available on Postgres 13 and newer,
+  including Neon.
+
+## Design notes
+
+- **Palette:** neutral only. Page `neutral-950`, cards/sidebar/inputs
+  `neutral-900`, borders `neutral-800`, muted text `neutral-400`, text
+  `neutral-100`. The neutral palette is mapped to CSS variables so light mode
+  inverts cleanly without changing component classes.
+- **Shape:** `rounded-2xl` for cards and panels, `rounded-xl` for controls,
+  rounded-full avatars and tags.
+- **Motion:** hover and focus transitions only, plus loading skeletons. No
+  entrance animations. `prefers-reduced-motion` is respected.
+- **No decoration:** no gradients, shadows, blur, glass, glow, or color accents.
+- **Type:** Fraunces for names and page titles, DM Sans for UI text. Both are
+  self-hosted through Fontsource.
+- **Icons:** Lucide glyphs chosen for literal meaning.
+- **Mobile:** four-item bottom tab bar, 44px+ tap targets, safe-area padding,
+  no horizontal scroll at 360px.
+
+## Project layout
+
+```text
+app/
+  (app)/                authenticated shell
+    page.tsx            Discover
+    characters/         My Characters, detail, edit
+    create/             character form
+    chats/              conversation list and chat screen
+    settings/           placeholder for milestone 4
+  api/
+    auth/               login and logout
+    characters/         character CRUD
+    chats/              chat list, chat detail, send message
+  login/                password gate
+  globals.css           theme tokens and base styles
+components/
+  character-*.tsx       card, browser, form, actions
+  chat-view.tsx         chat history, composer, waiting indicator
+  start-chat-button.tsx creates a chat from a character page
+  ui/                   Button, Input, Textarea, Card, Modal, Toast, Skeleton,
+                        Tag, Avatar
+  nav.tsx               desktop rail and mobile tab bar
+lib/
+  auth.ts               getCurrentUserId and user-row guarantee
+  session-token.ts      edge-safe cookie signing and verification
+  session.ts            server-side session helpers
+  character-schema.ts   shared Zod validation
+  characters.ts         DTO mapping and pure helpers
+  characters-data.ts    server-only character queries
+  chat-schema.ts        shared chat message validation
+  chat-prompt.ts        system prompt and history budget assembly
+  chats.ts              chat DTO types
+  chats-data.ts         server-only chat and message queries
+  llm.ts                server-only OpenAI-compatible chat call
+  user-profile.ts       display name, persona, and generation defaults
+  roleplay.ts           prompt rules, stop sequences, token estimate, trimmer
+  db/schema.ts          Drizzle schema
+  db/index.ts           Postgres client
+drizzle/                committed SQL migrations and journal
+middleware.ts           redirects unauthenticated requests
+```
+
+## Manual test checklist
+
+1. Visit `/` in a private window. You land on `/login?next=%2F`.
+2. Enter the wrong password; the form stays put and shows an alert. Enter the
+   correct `APP_PASSWORD`; you land on `/`.
+3. Create a character with only a name and persona. It appears in `/characters`
+   and in `/` if public.
+4. Submit an invalid name, missing persona, bad avatar URL, or nine tags. Field
+   errors appear and the typed values remain.
+5. Edit the character, save, and confirm the detail page reflects the changes.
+6. Duplicate the character. The copy is created and opens on its detail page.
+7. Delete a character. The custom modal appears; cancel leaves it in place and
+   confirm removes it.
+8. Search by name and filter by tag. Clear the filters.
+9. Open `/characters/[id]` for a private character owned by another user; it
+   returns 404. Public characters are readable.
+10. Check `/characters` shows only your characters, while `/` shows public plus
+    yours.
+11. Open a character and press Chat. A chat is created, the greeting appears,
+    and the conversation shows up in `/chats`.
+12. Send a message. The waiting indicator appears, the reply renders when the
+    model finishes, and a reload keeps both messages in order.
+13. Press Enter to send and Shift+Enter for a newline. The send button stays
+    disabled for an empty message.
+14. Point `LLM_BASE_URL` at a wrong port and send a message. An error toast
+    appears and the typed message is restored.
+15. Open a chat that belongs to the current user, then try a random chat UUID.
+    Owned chats load; unknown ids return 404.
+16. Delete a character that has chats. Its conversations disappear from
+    `/chats` through the cascade.
+17. Resize to 360px. The bottom tab bar has four items, tap targets are at least
+    44px, and there is no horizontal scroll.
+18. Tab through the shell and the chat composer. Focus is visible and neutral.
+19. Toggle the theme. The neutral palette inverts and the choice persists.
+20. Run `npm run test`, `npx tsc --noEmit`, and `npm run build`.
+21. Run `grep -ri "gradient" app components` and confirm it returns nothing.
+
+## Not in this milestone
+
+- Streaming replies, regenerate, swipes, continue, stop, and the history sidebar
+- Password-profile login and the users/profile flow
+- Per-chat generation settings, the settings editor, `/api/health`, and chat
+  rate limiting
+- Character Card import/export and avatar file upload
+- Seed data, Playwright smoke test, and the full deploy checklist
+
+Each of these is called out in a placeholder page or in the README rather than
+faked.
+````
+
+### `app/(app)/characters/[id]/page.tsx`
+
+````tsx
+// path: app/(app)/characters/[id]/page.tsx
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+
+import { CharacterActions } from "@/components/character-actions";
+import { StartChatButton } from "@/components/start-chat-button";
+import { Avatar } from "@/components/ui/avatar";
+import { ButtonLink } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Tag } from "@/components/ui/tag";
+import { getCurrentUserId } from "@/lib/auth";
+import { isUuid } from "@/lib/character-schema";
+import { getVisibleCharacter } from "@/lib/characters-data";
+
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Character",
+};
+
+export default async function CharacterDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  if (!isUuid(id)) {
+    notFound();
+  }
+
+  const userId = await getCurrentUserId();
+  const character = await getVisibleCharacter(id, userId);
+
+  if (!character) {
+    notFound();
+  }
+
+  return (
+    <article className="mx-auto max-w-3xl">
+      <div className="flex flex-col gap-5 sm:flex-row sm:items-start">
+        <Avatar src={character.avatar_url} name={character.name} size="lg" />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="font-serif text-3xl text-neutral-100 sm:text-4xl">
+              {character.name}
+            </h1>
+            <span className="rounded-full border border-neutral-700 px-2.5 py-0.5 text-xs capitalize text-neutral-400">
+              {character.visibility}
+            </span>
+          </div>
+          {character.tagline ? (
+            <p className="mt-2 text-lg leading-7 text-neutral-300">
+              {character.tagline}
+            </p>
+          ) : null}
+          {character.tags.length > 0 ? (
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {character.tags.map((tag) => (
+                <Tag key={tag}>{tag}</Tag>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="mt-6 flex flex-wrap items-center gap-3 border-y border-neutral-800 py-4">
+        <StartChatButton characterId={character.id} />
+        {character.is_owner ? (
+          <ButtonLink
+            href={`/characters/${character.id}/edit`}
+            variant="secondary"
+          >
+            Edit
+          </ButtonLink>
+        ) : null}
+        <CharacterActions
+          character={character}
+          redirectAfterDelete
+          showEdit={false}
+        />
+      </div>
+
+      <Card className="mt-8 p-5 md:p-6">
+        <h2 className="font-serif text-xl text-neutral-100">About</h2>
+        <p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-neutral-300">
+          {character.description || "No description yet."}
+        </p>
+      </Card>
+    </article>
+  );
+}
+````
+
+### `app/(app)/chats/page.tsx`
+
+````tsx
+// path: app/(app)/chats/page.tsx
+import { ChevronRight, MessagesSquare } from "lucide-react";
+import type { Metadata } from "next";
+import Link from "next/link";
+
+import { EmptyState } from "@/components/empty-state";
+import { Avatar } from "@/components/ui/avatar";
+import { ButtonLink } from "@/components/ui/button";
+import { getCurrentUserId } from "@/lib/auth";
+import { listChatsForUser } from "@/lib/chats-data";
+
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Chats",
+};
+
+const dateFormatter = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+
+export default async function ChatsPage() {
+  const userId = await getCurrentUserId();
+  const chats = await listChatsForUser(userId);
+
+  return (
+    <div>
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-sm text-neutral-400">Chats</p>
+          <h1 className="mt-1 font-serif text-3xl text-neutral-100 sm:text-4xl">
+            Your conversations
+          </h1>
+          <p className="mt-2 max-w-xl leading-7 text-neutral-400">
+            Every chat you have started, with the latest reply on top.
+          </p>
+        </div>
+        <ButtonLink href="/characters" variant="secondary">
+          Find a character
+        </ButtonLink>
+      </header>
+
+      {chats.length === 0 ? (
+        <div className="mt-8">
+          <EmptyState
+            icon={MessagesSquare}
+            title="No conversations yet"
+            description="Open a character and press Chat. The greeting starts the scene, then every message is saved here."
+            action={<ButtonLink href="/characters">See my characters</ButtonLink>}
+          />
+        </div>
+      ) : (
+        <ul className="mt-6 space-y-3">
+          {chats.map((chat) => (
+            <li key={chat.id}>
+              <Link
+                href={`/chats/${chat.id}`}
+                className="flex items-center gap-3 rounded-2xl border border-neutral-800 bg-neutral-900 p-4 transition-colors hover:bg-neutral-800 md:gap-4 md:p-5"
+              >
+                <Avatar
+                  src={chat.character.avatar_url}
+                  name={chat.character.name}
+                  size="md"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <h2 className="truncate font-serif text-lg text-neutral-100">
+                      {chat.character.name}
+                    </h2>
+                    <time
+                      dateTime={chat.updated_at}
+                      className="shrink-0 text-xs text-neutral-500"
+                    >
+                      {dateFormatter.format(new Date(chat.updated_at))}
+                    </time>
+                  </div>
+                  <p className="mt-1 line-clamp-1 text-sm leading-6 text-neutral-400">
+                    {chat.last_message ||
+                      chat.character.tagline ||
+                      "No messages yet."}
+                  </p>
+                </div>
+                <ChevronRight
+                  className="size-4 shrink-0 text-neutral-500"
+                  aria-hidden="true"
+                />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+````
+
+### `app/(app)/chats/[id]/page.tsx`
+
+````tsx
+// path: app/(app)/chats/[id]/page.tsx
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+
+import { ChatView } from "@/components/chat-view";
+import { getCurrentUserId } from "@/lib/auth";
+import { isUuid } from "@/lib/character-schema";
+import { getChatForUser } from "@/lib/chats-data";
+
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Chat",
+};
+
+export default async function ChatPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  if (!isUuid(id)) {
+    notFound();
+  }
+
+  const userId = await getCurrentUserId();
+  const chat = await getChatForUser(id, userId);
+
+  if (!chat) {
+    notFound();
+  }
+
+  return (
+    <ChatView
+      chatId={chat.id}
+      character={chat.character}
+      initialMessages={chat.messages}
+    />
+  );
+}
+````
+
+### `app/(app)/chats/loading.tsx`
+
+````tsx
+// path: app/(app)/chats/loading.tsx
+import { Skeleton } from "@/components/ui/skeleton";
+
+export default function ChatListLoading() {
+  return (
+    <div aria-busy="true" aria-live="polite">
+      <span className="sr-only">Loading chats</span>
+      <Skeleton className="h-4 w-16" />
+      <Skeleton className="mt-3 h-10 w-64 max-w-full" />
+      <Skeleton className="mt-3 h-4 w-full max-w-md" />
+      <div className="mt-6 space-y-3">
+        {Array.from({ length: 5 }).map((_, index) => (
+          <div
+            key={index}
+            className="flex items-center gap-3 rounded-2xl border border-neutral-800 bg-neutral-900 p-4 md:gap-4 md:p-5"
+          >
+            <Skeleton className="size-12 rounded-full" />
+            <div className="flex-1 space-y-2">
+              <Skeleton className="h-5 w-40 max-w-full" />
+              <Skeleton className="h-3 w-full" />
+              <Skeleton className="h-3 w-3/4" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+````
+
+### `app/(app)/chats/[id]/loading.tsx`
+
+````tsx
+// path: app/(app)/chats/[id]/loading.tsx
+import { Skeleton } from "@/components/ui/skeleton";
+
+export default function ChatLoading() {
+  return (
+    <div
+      className="mx-auto flex h-[calc(100dvh-17rem)] min-h-[28rem] max-w-3xl flex-col md:h-[calc(100dvh-8rem)]"
+      aria-busy="true"
+      aria-live="polite"
+    >
+      <span className="sr-only">Loading chat</span>
+      <header className="flex items-center gap-3 pb-4">
+        <Skeleton className="size-10 rounded-full" />
+        <div className="space-y-2">
+          <Skeleton className="h-7 w-40" />
+          <Skeleton className="h-3 w-24" />
+        </div>
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-900">
+        <div className="flex-1 space-y-4 p-4 md:p-5">
+          {Array.from({ length: 5 }).map((_, index) => (
+            <div
+              key={index}
+              className={index % 2 === 0 ? "flex justify-start" : "flex justify-end"}
+            >
+              <Skeleton
+                className={
+                  index % 2 === 0
+                    ? "h-16 w-3/5 rounded-2xl"
+                    : "h-12 w-2/5 rounded-2xl"
+                }
+              />
+            </div>
+          ))}
+        </div>
+        <div className="border-t border-neutral-800 p-3 md:p-4">
+          <Skeleton className="h-[52px] w-full rounded-xl" />
+        </div>
+      </div>
+    </div>
+  );
+}
+````
+
+### `app/(app)/settings/page.tsx`
+
+````tsx
+// path: app/(app)/settings/page.tsx
+import type { Metadata } from "next";
+
+import { LogoutButton } from "@/components/logout-button";
+import { ThemeToggle } from "@/components/theme-toggle";
+
+export const metadata: Metadata = {
+  title: "Settings",
+};
+
+export default function SettingsPage() {
+  return (
+    <div className="max-w-2xl">
+      <header>
+        <h1 className="font-serif text-3xl sm:text-4xl">Settings</h1>
+        <p className="mt-2 leading-7 text-muted">
+          How this greenroom looks, who can enter, and how the model answers.
+        </p>
+      </header>
+
+      <div className="mt-8 space-y-4">
+        <section
+          aria-labelledby="appearance-heading"
+          className="rounded-2xl border border-border bg-surface p-5 md:p-6"
+        >
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 id="appearance-heading" className="font-serif text-xl">
+                Appearance
+              </h2>
+              <p className="mt-1 text-sm leading-6 text-muted">
+                Dark is the default. Light inverts the same neutral palette.
+              </p>
+            </div>
+            <ThemeToggle />
+          </div>
+        </section>
+
+        <section
+          aria-labelledby="account-heading"
+          className="rounded-2xl border border-border bg-surface p-5 md:p-6"
+        >
+          <h2 id="account-heading" className="font-serif text-xl">
+            Account
+          </h2>
+          <p className="mt-1 text-sm leading-6 text-muted">
+            This build has one shared password and one local user. Sessions last
+            seven days.
+          </p>
+          <div className="mt-4">
+            <LogoutButton />
+          </div>
+        </section>
+
+        <section
+          aria-labelledby="defaults-heading"
+          className="rounded-2xl border border-dashed border-border p-5 md:p-6"
+        >
+          <h2 id="defaults-heading" className="font-serif text-xl">
+            Chat defaults
+          </h2>
+          <p className="mt-1 text-sm leading-6 text-muted">
+            Chat uses the display name, your persona, and temperature stored in
+            user settings. Until this form exists, a missing row falls back to
+            &quot;User&quot;, an empty persona, and 0.9.
+          </p>
+          <p className="mt-3 text-sm text-muted">
+            Editing arrives with the chat settings drawer.
+          </p>
+        </section>
+      </div>
+    </div>
+  );
+}
+````
+
+### `app/api/chats/route.ts`
+
+````ts
+// path: app/api/chats/route.ts
+import { NextResponse } from "next/server";
+
+import { getCurrentUserId } from "@/lib/auth";
+import { toFieldErrors } from "@/lib/character-schema";
+import { getVisibleCharacter } from "@/lib/characters-data";
+import { startChatInputSchema } from "@/lib/chat-schema";
+import {
+  createChatForCharacter,
+  listChatsForUser,
+} from "@/lib/chats-data";
+
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  try {
+    const userId = await getCurrentUserId();
+    const chats = await listChatsForUser(userId);
+    return NextResponse.json({ chats });
+  } catch (error) {
+    console.error("GET /api/chats failed", error);
+    return NextResponse.json(
+      { error: "Could not load chats." },
+      { status: 500 },
+    );
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const userId = await getCurrentUserId();
+
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Send the chat as JSON." },
+        { status: 400 },
+      );
+    }
+
+    const parsed = startChatInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error: "Choose a valid character.",
+          fields: toFieldErrors(parsed.error),
+        },
+        { status: 400 },
+      );
+    }
+
+    const character = await getVisibleCharacter(
+      parsed.data.character_id,
+      userId,
+    );
+    if (!character) {
+      return NextResponse.json(
+        { error: "Character not found." },
+        { status: 404 },
+      );
+    }
+
+    const chat = await createChatForCharacter(userId, character);
+
+    return NextResponse.json(
+      {
+        chat: {
+          id: chat.id,
+          character_id: character.id,
+          title: chat.title,
+        },
+      },
+      { status: 201 },
+    );
+  } catch (error) {
+    console.error("POST /api/chats failed", error);
+    return NextResponse.json(
+      { error: "Could not start the chat." },
+      { status: 500 },
+    );
+  }
+}
+````
+
+### `app/api/chats/[id]/route.ts`
+
+````ts
+// path: app/api/chats/[id]/route.ts
+import { NextResponse } from "next/server";
+
+import { getCurrentUserId } from "@/lib/auth";
+import { isUuid } from "@/lib/character-schema";
+import { getChatForUser } from "@/lib/chats-data";
+
+export const dynamic = "force-dynamic";
+
+type RouteContext = {
+  params: Promise<{ id: string }>;
+};
+
+function notFound() {
+  return NextResponse.json({ error: "Chat not found." }, { status: 404 });
+}
+
+export async function GET(_request: Request, context: RouteContext) {
+  try {
+    const userId = await getCurrentUserId();
+    const { id } = await context.params;
+
+    if (!isUuid(id)) {
+      return notFound();
+    }
+
+    const chat = await getChatForUser(id, userId);
+    if (!chat) {
+      return notFound();
+    }
+
+    return NextResponse.json({ chat });
+  } catch (error) {
+    console.error("GET /api/chats/[id] failed", error);
+    return NextResponse.json(
+      { error: "Could not load the chat." },
+      { status: 500 },
+    );
+  }
+}
+````
+
+### `app/api/chats/[id]/messages/route.ts`
+
+````ts
+// path: app/api/chats/[id]/messages/route.ts
+import { NextResponse } from "next/server";
+
+import { getCurrentUserId } from "@/lib/auth";
+import {
+  buildPromptMessages,
+  buildSystemPrompt,
+  parseContextBudget,
+} from "@/lib/chat-prompt";
+import { chatMessageInputSchema } from "@/lib/chat-schema";
+import { toFieldErrors, isUuid } from "@/lib/character-schema";
+import { getChatForUser, saveExchange } from "@/lib/chats-data";
+import { callChatCompletion, LlmError } from "@/lib/llm";
+import {
+  buildStopSequences,
+  cleanReply,
+  REPLY_MAX_TOKENS,
+} from "@/lib/roleplay";
+import { getUserProfile } from "@/lib/user-profile";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+type RouteContext = {
+  params: Promise<{ id: string }>;
+};
+
+function notFound() {
+  return NextResponse.json({ error: "Chat not found." }, { status: 404 });
+}
+
+export async function POST(request: Request, context: RouteContext) {
+  try {
+    const userId = await getCurrentUserId();
+    const { id } = await context.params;
+
+    if (!isUuid(id)) {
+      return notFound();
+    }
+
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Send the message as JSON." },
+        { status: 400 },
+      );
+    }
+
+    const parsed = chatMessageInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error: "Write a message first.",
+          fields: toFieldErrors(parsed.error),
+        },
+        { status: 400 },
+      );
+    }
+
+    const chat = await getChatForUser(id, userId);
+    if (!chat) {
+      return notFound();
+    }
+
+    const profile = await getUserProfile(userId);
+    const systemPrompt = buildSystemPrompt({
+      character: {
+        name: chat.character.name,
+        tagline: chat.character.tagline,
+        description: chat.character.description,
+        persona: chat.character.persona,
+        exampleDialogue: chat.character.example_dialogue,
+      },
+      userName: profile.displayName,
+      userPersona: profile.persona,
+    });
+
+    const history = [
+      ...chat.messages.map((message) => ({
+        role: message.role,
+        content: message.content,
+      })),
+      { role: "user" as const, content: parsed.data.content },
+    ];
+
+    const prompt = buildPromptMessages({
+      systemPrompt,
+      history,
+      budget: parseContextBudget(process.env.CONTEXT_BUDGET),
+      reserve: REPLY_MAX_TOKENS + 64,
+    });
+
+    const rawReply = await callChatCompletion({
+      messages: prompt,
+      temperature: profile.temperature,
+      stop: buildStopSequences(profile.displayName),
+    });
+
+    const reply = cleanReply(rawReply, chat.character.name);
+    if (!reply) {
+      return NextResponse.json(
+        { error: "The model returned an empty reply. Try again." },
+        { status: 502 },
+      );
+    }
+
+    const exchange = await saveExchange({
+      chatId: id,
+      userId,
+      userContent: parsed.data.content,
+      replyContent: reply,
+    });
+
+    return NextResponse.json(
+      {
+        user_message: exchange.userMessage,
+        reply: exchange.reply,
+      },
+      { status: 201 },
+    );
+  } catch (error) {
+    if (error instanceof LlmError) {
+      return NextResponse.json(
+        { error: error.message },
+        { status: error.status },
+      );
+    }
+
+    console.error("POST /api/chats/[id]/messages failed", error);
+    return NextResponse.json(
+      { error: "Could not send the message." },
+      { status: 500 },
+    );
+  }
+}
+````
+
+### `components/chat-view.tsx`
+
+````tsx
+// path: components/chat-view.tsx
+"use client";
+
+import { Loader2, Send } from "lucide-react";
+import Link from "next/link";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+
+import { Avatar } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/components/ui/toast";
+import type {
+  ChatCharacterFullDto,
+  ChatMessageDto,
+} from "@/lib/chats";
+import { cn } from "@/lib/utils";
+
+export function ChatView({
+  chatId,
+  character,
+  initialMessages,
+}: {
+  chatId: string;
+  character: ChatCharacterFullDto;
+  initialMessages: ChatMessageDto[];
+}) {
+  const toast = useToast();
+  const [messages, setMessages] = useState(initialMessages);
+  const [input, setInput] = useState("");
+  const [pending, setPending] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const reduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    bottomRef.current?.scrollIntoView({
+      behavior: reduced ? "auto" : "smooth",
+      block: "end",
+    });
+  }, [messages.length, pending]);
+
+  async function sendMessage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const content = input.trim();
+    if (!content || pending) {
+      return;
+    }
+
+    const optimistic: ChatMessageDto = {
+      id: `pending-${Date.now()}`,
+      role: "user",
+      content,
+      created_at: new Date().toISOString(),
+    };
+
+    setPending(true);
+    setInput("");
+    setMessages((current) => [...current, optimistic]);
+
+    try {
+      const response = await fetch(`/api/chats/${chatId}/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | {
+            user_message?: ChatMessageDto;
+            reply?: ChatMessageDto;
+            error?: string;
+          }
+        | null;
+
+      if (!response.ok || !data?.user_message || !data.reply) {
+        throw new Error(data?.error ?? "Could not send the message.");
+      }
+
+      const savedUserMessage = data.user_message;
+      const savedReply = data.reply;
+
+      setMessages((current) => [
+        ...current.filter((message) => message.id !== optimistic.id),
+        savedUserMessage,
+        savedReply,
+      ]);
+      inputRef.current?.focus();
+    } catch (error) {
+      setMessages((current) =>
+        current.filter((message) => message.id !== optimistic.id),
+      );
+      setInput(content);
+      toast.error(
+        error instanceof Error ? error.message : "Could not send the message.",
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      event.currentTarget.form?.requestSubmit();
+    }
+  }
+
+  return (
+    <div className="mx-auto flex h-[calc(100dvh-17rem)] min-h-[28rem] max-w-3xl flex-col md:h-[calc(100dvh-8rem)]">
+      <header className="flex flex-wrap items-center justify-between gap-3 pb-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <Avatar
+            src={character.avatar_url}
+            name={character.name}
+            size="sm"
+          />
+          <div className="min-w-0">
+            <h1 className="truncate font-serif text-2xl text-neutral-100">
+              {character.name}
+            </h1>
+            <Link
+              href={`/characters/${character.id}`}
+              className="text-xs text-neutral-400 transition-colors hover:text-neutral-100"
+            >
+              View character
+            </Link>
+          </div>
+        </div>
+        <Link
+          href="/chats"
+          className="text-sm text-neutral-400 transition-colors hover:text-neutral-100"
+        >
+          All chats
+        </Link>
+      </header>
+
+      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div
+          role="log"
+          aria-live="polite"
+          aria-busy={pending}
+          aria-label={`Conversation with ${character.name}`}
+          className="flex-1 space-y-4 overflow-y-auto p-4 md:p-5"
+        >
+          {messages.length === 0 ? (
+            <div className="grid h-full place-items-center px-4 text-center">
+              <div>
+                <p className="font-serif text-xl text-neutral-100">
+                  Start the scene
+                </p>
+                <p className="mt-1 text-sm text-neutral-400">
+                  Send the first message to {character.name}.
+                </p>
+              </div>
+            </div>
+          ) : null}
+
+          {messages.map((message) => (
+            <div
+              key={message.id}
+              className={cn(
+                "flex gap-2.5",
+                message.role === "user" ? "justify-end" : "justify-start",
+              )}
+            >
+              {message.role === "assistant" ? (
+                <Avatar
+                  src={character.avatar_url}
+                  name={character.name}
+                  size="sm"
+                  className="mt-1"
+                />
+              ) : null}
+              <div
+                className={cn(
+                  "max-w-[85%] sm:max-w-[75%]",
+                  message.role === "user" ? "text-right" : "text-left",
+                )}
+              >
+                <p className="mb-1 text-xs text-neutral-400">
+                  {message.role === "user" ? "You" : character.name}
+                </p>
+                <div
+                  className={cn(
+                    "whitespace-pre-wrap break-words rounded-2xl px-4 py-2.5 text-sm leading-6",
+                    message.role === "user"
+                      ? "bg-neutral-100 text-neutral-950"
+                      : "bg-neutral-800 text-neutral-100",
+                  )}
+                >
+                  {message.content}
+                </div>
+              </div>
+            </div>
+          ))}
+
+          {pending ? (
+            <div
+              role="status"
+              className="flex items-center gap-2.5 text-sm text-neutral-400"
+            >
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              {character.name} is thinking…
+            </div>
+          ) : null}
+
+          <div ref={bottomRef} />
+        </div>
+
+        <form
+          onSubmit={sendMessage}
+          className="border-t border-neutral-800 p-3 md:p-4"
+        >
+          <div className="flex items-end gap-2">
+            <Textarea
+              ref={inputRef}
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              onKeyDown={handleKeyDown}
+              rows={2}
+              maxLength={4000}
+              disabled={pending}
+              aria-label="Message"
+              placeholder={`Message ${character.name}…`}
+              className="min-h-[52px] flex-1 resize-none"
+            />
+            <Button
+              type="submit"
+              disabled={pending || input.trim().length === 0}
+              aria-label="Send message"
+              className="h-[52px] px-4"
+            >
+              {pending ? (
+                <Loader2
+                  className="size-4 animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Send className="size-4" aria-hidden="true" />
+              )}
+              <span className="sr-only sm:not-sr-only">
+                {pending ? "Sending" : "Send"}
+              </span>
+            </Button>
+          </div>
+          <p className="mt-2 text-right text-[11px] text-neutral-500">
+            {input.length} / 4000
+          </p>
+        </form>
+      </Card>
+    </div>
+  );
+}
+````
+
+### `components/nav.tsx`
+
+````tsx
+// path: components/nav.tsx
+"use client";
+
+import {
+  Home,
+  MessagesSquare,
+  Plus,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+
+import { Brand, BrandMark } from "@/components/brand";
+import { LogoutButton } from "@/components/logout-button";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { cn } from "@/lib/utils";
+
+type NavItem = {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+};
+
+const NAV_ITEMS: NavItem[] = [
+  { href: "/", label: "Home", icon: Home },
+  { href: "/chats", label: "Chats", icon: MessagesSquare },
+  { href: "/create", label: "Create", icon: Plus },
+  { href: "/characters", label: "My Characters", icon: Users },
+];
+
+function isActive(pathname: string, href: string) {
+  return href === "/" ? pathname === "/" : pathname.startsWith(href);
+}
+
+export function DesktopRail() {
+  const pathname = usePathname();
+
+  return (
+    <aside className="fixed inset-y-0 left-0 z-40 hidden w-[76px] flex-col items-center border-r border-neutral-800 bg-neutral-900 py-5 md:flex">
+      <Link href="/" aria-label="Greenroom, home" className="rounded-xl">
+        <BrandMark />
+      </Link>
+
+      <nav aria-label="Main" className="mt-8 flex flex-1 flex-col gap-1.5">
+        {NAV_ITEMS.map((item) => {
+          const active = isActive(pathname, item.href);
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-label={item.label}
+              aria-current={active ? "page" : undefined}
+              title={item.label}
+              className={cn(
+                "grid size-11 place-items-center rounded-xl text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100",
+                active && "bg-neutral-800 text-neutral-100",
+              )}
+            >
+              <Icon className="size-5" aria-hidden="true" />
+            </Link>
+          );
+        })}
+      </nav>
+
+      <div className="flex flex-col items-center gap-2">
+        <ThemeToggle />
+        <LogoutButton variant="icon" />
+      </div>
+    </aside>
+  );
+}
+
+export function MobileHeader() {
+  return (
+    <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-neutral-800 bg-neutral-950 px-4 md:hidden">
+      <Brand />
+      <div className="flex items-center gap-2">
+        <ThemeToggle />
+        <LogoutButton variant="icon" />
+      </div>
+    </header>
+  );
+}
+
+export function MobileTabBar() {
+  const pathname = usePathname();
+
+  return (
+    <nav
+      aria-label="Main"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-neutral-800 bg-neutral-950 pb-[env(safe-area-inset-bottom)] md:hidden"
+    >
+      <ul className="grid grid-cols-4">
+        {NAV_ITEMS.map((item) => {
+          const active = isActive(pathname, item.href);
+          const Icon = item.icon;
+          return (
+            <li key={item.href}>
+              <Link
+                href={item.href}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "flex min-h-[58px] flex-col items-center justify-center gap-1 px-1 pt-2 text-[11px] font-medium text-neutral-400 transition-colors hover:text-neutral-100",
+                  active && "text-neutral-100",
+                )}
+              >
+                <Icon className="size-5" aria-hidden="true" />
+                <span>{item.label}</span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+````
+
+### `components/start-chat-button.tsx`
+
+````tsx
+// path: components/start-chat-button.tsx
+"use client";
+
+import { Loader2, MessageSquare } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toast";
+
+export function StartChatButton({ characterId }: { characterId: string }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [pending, setPending] = useState(false);
+
+  async function startChat() {
+    if (pending) {
+      return;
+    }
+
+    setPending(true);
+
+    try {
+      const response = await fetch("/api/chats", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ character_id: characterId }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { chat?: { id?: string }; error?: string }
+        | null;
+
+      if (!response.ok || !data?.chat?.id) {
+        throw new Error(data?.error ?? "Could not start the chat.");
+      }
+
+      router.push(`/chats/${data.chat.id}`);
+      router.refresh();
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not start the chat.",
+      );
+      setPending(false);
+    }
+  }
+
+  return (
+    <Button type="button" onClick={startChat} disabled={pending}>
+      {pending ? (
+        <>
+          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+          Starting
+        </>
+      ) : (
+        <>
+          <MessageSquare className="size-4" aria-hidden="true" />
+          Chat
+        </>
+      )}
+    </Button>
+  );
+}
+````
+
+### `lib/auth.ts`
+
+````ts
+// path: lib/auth.ts
+import "server-only";
+
+import { z } from "zod";
+
+import { db } from "@/lib/db";
+import { users } from "@/lib/db/schema";
+import { LOCAL_USER_ID } from "@/lib/user";
+
+export {
+  SESSION_COOKIE,
+  SESSION_MAX_AGE_SECONDS,
+  createSessionToken,
+  verifySessionToken,
+} from "@/lib/session-token";
+export type { Session } from "@/lib/session-token";
+
+const userIdSchema = z.string().uuid();
+
+/**
+ * Returns the current user id and guarantees that a matching users row exists.
+ *
+ * Contract for every server query and route handler:
+ * - Never read a user id from the request body, query string, headers, or form.
+ * - Always call this function and use its return value.
+ * - "My" reads:    WHERE user_id = :userId
+ * - Owned writes:  WHERE id = :id AND user_id = :userId
+ * - Public reads:  WHERE visibility = 'public' OR user_id = :userId
+ *
+ * Profile login replaces the DEV_USER_ID fallback with the user read from the
+ * signed session cookie. No other data-access code should need to change.
+ */
+export async function getCurrentUserId(): Promise<string> {
+  const userId = userIdSchema.parse(
+    process.env.DEV_USER_ID?.trim() || LOCAL_USER_ID,
+  );
+
+  await db.insert(users).values({ id: userId }).onConflictDoNothing();
+
+  return userId;
+}
+````
+
+### `lib/chat-prompt.ts`
+
+````ts
+// path: lib/chat-prompt.ts
+import {
+  estimateTokens,
+  REPLY_MAX_TOKENS,
+  ROLEPLAY_RULES,
+} from "@/lib/roleplay";
+
+export const DEFAULT_CONTEXT_BUDGET = 6000;
+
+export type PromptCharacter = {
+  name: string;
+  tagline: string;
+  description: string;
+  persona: string;
+  exampleDialogue: string;
+};
+
+export type PromptMessage = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+export type CompletionMessage = {
+  role: "system" | "user" | "assistant";
+  content: string;
+};
+
+function fillPlaceholders(
+  text: string,
+  charName: string,
+  userName: string,
+): string {
+  return text
+    .replace(/\{\{char\}\}/gi, () => charName)
+    .replace(/\{\{user\}\}/gi, () => userName);
+}
+
+export function buildSystemPrompt({
+  character,
+  userName,
+  userPersona,
+}: {
+  character: PromptCharacter;
+  userName: string;
+  userPersona: string;
+}): string {
+  const sections = [ROLEPLAY_RULES(character.name, userName)];
+
+  const sheet = [
+    `Character: ${character.name}`,
+    character.tagline.trim() ? `Tagline: ${character.tagline.trim()}` : "",
+    character.description.trim()
+      ? `Description:\n${character.description.trim()}`
+      : "",
+    `Persona:\n${character.persona.trim()}`,
+  ].filter(Boolean);
+
+  sections.push(sheet.join("\n"));
+
+  if (character.exampleDialogue.trim()) {
+    sections.push(
+      `Example dialogue:\n${fillPlaceholders(
+        character.exampleDialogue.trim(),
+        character.name,
+        userName,
+      )}`,
+    );
+  }
+
+  if (userPersona.trim()) {
+    sections.push(`About ${userName}:\n${userPersona.trim()}`);
+  }
+
+  return sections.join("\n\n");
+}
+
+/**
+ * Keeps the newest messages that fit the remaining prompt budget. The newest
+ * message is always kept even when it alone exceeds the budget, because
+ * dropping it would leave the model with nothing to answer.
+ */
+export function fitHistoryToBudget({
+  systemPrompt,
+  history,
+  budget,
+  reserve = REPLY_MAX_TOKENS,
+}: {
+  systemPrompt: string;
+  history: PromptMessage[];
+  budget: number;
+  reserve?: number;
+}): PromptMessage[] {
+  const safeBudget =
+    Number.isFinite(budget) && budget > 0
+      ? Math.floor(budget)
+      : DEFAULT_CONTEXT_BUDGET;
+  const available = Math.max(
+    0,
+    safeBudget - estimateTokens(systemPrompt) - Math.max(0, reserve),
+  );
+
+  const selected: PromptMessage[] = [];
+  let used = 0;
+
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const message = history[index];
+    const cost = estimateTokens(message.content) + 4;
+
+    if (selected.length > 0 && used + cost > available) {
+      break;
+    }
+
+    selected.push(message);
+    used += cost;
+
+    if (selected.length === 1 && used > available) {
+      break;
+    }
+  }
+
+  return selected.reverse();
+}
+
+export function buildPromptMessages({
+  systemPrompt,
+  history,
+  budget,
+  reserve = REPLY_MAX_TOKENS,
+}: {
+  systemPrompt: string;
+  history: PromptMessage[];
+  budget: number;
+  reserve?: number;
+}): CompletionMessage[] {
+  const fitted = fitHistoryToBudget({
+    systemPrompt,
+    history,
+    budget,
+    reserve,
+  });
+
+  return [{ role: "system", content: systemPrompt }, ...fitted];
+}
+
+export function parseContextBudget(value: string | undefined): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0
+    ? Math.floor(parsed)
+    : DEFAULT_CONTEXT_BUDGET;
+}
+````
+
+### `lib/chat-prompt.test.ts`
+
+````ts
+// path: lib/chat-prompt.test.ts
+import { describe, expect, it } from "vitest";
+
+import {
+  buildPromptMessages,
+  buildSystemPrompt,
+  DEFAULT_CONTEXT_BUDGET,
+  fitHistoryToBudget,
+  parseContextBudget,
+  type PromptCharacter,
+} from "./chat-prompt";
+
+const character: PromptCharacter = {
+  name: "Mara",
+  tagline: "Keeper of the map room",
+  description: "She has spent thirty years cataloguing the coast.",
+  persona: "Dry, patient, and fond of precise directions.",
+  exampleDialogue: "{{char}}: You are late, {{user}}. The tide waits for no one.",
+};
+
+describe("buildSystemPrompt", () => {
+  it("includes the rules, character sheet, example dialogue, and user persona", () => {
+    const prompt = buildSystemPrompt({
+      character,
+      userName: "Ada",
+      userPersona: "A cartographer who distrusts maps.",
+    });
+
+    expect(prompt).toContain(
+      "You are Mara, in a one-on-one roleplay chat with Ada.",
+    );
+    expect(prompt).toContain("Description:\nShe has spent thirty years");
+    expect(prompt).toContain("Persona:\nDry, patient");
+    expect(prompt).toContain(
+      "Example dialogue:\nMara: You are late, Ada. The tide waits for no one.",
+    );
+    expect(prompt).toContain("About Ada:\nA cartographer who distrusts maps.");
+  });
+
+  it("skips empty optional sections", () => {
+    const prompt = buildSystemPrompt({
+      character: {
+        ...character,
+        tagline: "",
+        description: "",
+        exampleDialogue: "",
+      },
+      userName: "Ada",
+      userPersona: "  ",
+    });
+
+    expect(prompt).not.toContain("Tagline:");
+    expect(prompt).not.toContain("Description:");
+    expect(prompt).not.toContain("Example dialogue:");
+    expect(prompt).not.toContain("About Ada:");
+    expect(prompt).toContain("Persona:\nDry, patient");
+  });
+});
+
+describe("fitHistoryToBudget", () => {
+  const systemPrompt = "You are Mara.";
+  const history = [
+    { role: "assistant" as const, content: "a".repeat(400) },
+    { role: "user" as const, content: "b".repeat(40) },
+  ];
+
+  it("drops the oldest messages that do not fit", () => {
+    const fitted = fitHistoryToBudget({
+      systemPrompt,
+      history,
+      budget: 120,
+      reserve: 10,
+    });
+
+    expect(fitted).toEqual([history[1]]);
+  });
+
+  it("keeps the full history when it fits", () => {
+    const fitted = fitHistoryToBudget({
+      systemPrompt,
+      history,
+      budget: 300,
+      reserve: 10,
+    });
+
+    expect(fitted).toEqual(history);
+  });
+
+  it("always keeps the newest message, even when it exceeds the budget", () => {
+    const fitted = fitHistoryToBudget({
+      systemPrompt,
+      history,
+      budget: 1,
+      reserve: 200,
+    });
+
+    expect(fitted).toEqual([history[1]]);
+  });
+
+  it("falls back to the default budget for invalid input", () => {
+    const fitted = fitHistoryToBudget({
+      systemPrompt,
+      history,
+      budget: Number.NaN,
+    });
+
+    expect(fitted).toEqual(history);
+  });
+});
+
+describe("buildPromptMessages", () => {
+  it("prepends the system prompt to the fitted history", () => {
+    const prompt = buildPromptMessages({
+      systemPrompt: "You are Mara.",
+      history: [
+        { role: "assistant", content: "a".repeat(400) },
+        { role: "user", content: "Where is the harbour?" },
+      ],
+      budget: 120,
+      reserve: 10,
+    });
+
+    expect(prompt).toEqual([
+      { role: "system", content: "You are Mara." },
+      { role: "user", content: "Where is the harbour?" },
+    ]);
+  });
+});
+
+describe("parseContextBudget", () => {
+  it("uses the default when the value is missing or invalid", () => {
+    expect(parseContextBudget(undefined)).toBe(DEFAULT_CONTEXT_BUDGET);
+    expect(parseContextBudget("")).toBe(DEFAULT_CONTEXT_BUDGET);
+    expect(parseContextBudget("nope")).toBe(DEFAULT_CONTEXT_BUDGET);
+    expect(parseContextBudget("0")).toBe(DEFAULT_CONTEXT_BUDGET);
+    expect(parseContextBudget("-5")).toBe(DEFAULT_CONTEXT_BUDGET);
+  });
+
+  it("floors a valid positive number", () => {
+    expect(parseContextBudget("1234.9")).toBe(1234);
+  });
+});
+````
+
+### `lib/chat-schema.ts`
+
+````ts
+// path: lib/chat-schema.ts
+import { z } from "zod";
+
+export const startChatInputSchema = z.object({
+  character_id: z.string().uuid("Choose a valid character."),
+});
+
+export const chatMessageInputSchema = z.object({
+  content: z
+    .string()
+    .trim()
+    .min(1, "Write a message.")
+    .max(4000, "Messages must be 4000 characters or fewer."),
+});
+
+export type ChatMessageInput = z.infer<typeof chatMessageInputSchema>;
+````
+
+### `lib/chats.ts`
+
+````ts
+// path: lib/chats.ts
+export type ChatCharacterDto = {
+  id: string;
+  name: string;
+  tagline: string;
+  avatar_url: string | null;
+};
+
+export type ChatCharacterFullDto = ChatCharacterDto & {
+  description: string;
+  persona: string;
+  example_dialogue: string;
+};
+
+export type ChatMessageDto = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  created_at: string;
+};
+
+export type ChatSummaryDto = {
+  id: string;
+  title: string;
+  character: ChatCharacterDto;
+  last_message: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ChatDetailDto = Omit<ChatSummaryDto, "character"> & {
+  character: ChatCharacterFullDto;
+  messages: ChatMessageDto[];
+};
+````
+
+### `lib/chats-data.ts`
+
+````ts
+// path: lib/chats-data.ts
+import "server-only";
+
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
+
+import type { CharacterDto } from "@/lib/characters";
+import type {
+  ChatDetailDto,
+  ChatMessageDto,
+  ChatSummaryDto,
+} from "@/lib/chats";
+import { db } from "@/lib/db";
+import { characters, chats, messages } from "@/lib/db/schema";
+
+function toMessageDto(
+  row: typeof messages.$inferSelect,
+): ChatMessageDto {
+  return {
+    id: row.id,
+    role: row.role,
+    content: row.content,
+    created_at: row.createdAt.toISOString(),
+  };
+}
+
+export async function createChatForCharacter(
+  userId: string,
+  character: Pick<CharacterDto, "id" | "name" | "greeting">,
+) {
+  return db.transaction(async (tx) => {
+    const [chat] = await tx
+      .insert(chats)
+      .values({
+        userId,
+        characterId: character.id,
+        title: character.name,
+      })
+      .returning();
+
+    if (character.greeting.trim()) {
+      await tx.insert(messages).values({
+        userId,
+        chatId: chat.id,
+        role: "assistant",
+        content: character.greeting.trim(),
+      });
+    }
+
+    return chat;
+  });
+}
+
+export async function listChatsForUser(
+  userId: string,
+): Promise<ChatSummaryDto[]> {
+  const rows = await db
+    .select({
+      id: chats.id,
+      title: chats.title,
+      createdAt: chats.createdAt,
+      updatedAt: chats.updatedAt,
+      characterId: characters.id,
+      characterName: characters.name,
+      characterTagline: characters.tagline,
+      characterAvatarUrl: characters.avatarUrl,
+    })
+    .from(chats)
+    .innerJoin(characters, eq(chats.characterId, characters.id))
+    .where(eq(chats.userId, userId))
+    .orderBy(desc(chats.updatedAt));
+
+  if (rows.length === 0) {
+    return [];
+  }
+
+  const recentMessages = await db
+    .select({
+      chatId: messages.chatId,
+      content: messages.content,
+    })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.userId, userId),
+        inArray(
+          messages.chatId,
+          rows.map((row) => row.id),
+        ),
+      ),
+    )
+    .orderBy(desc(messages.createdAt));
+
+  const lastMessageByChat = new Map<string, string>();
+  for (const message of recentMessages) {
+    if (!lastMessageByChat.has(message.chatId)) {
+      lastMessageByChat.set(message.chatId, message.content);
+    }
+  }
+
+  return rows.map((row) => ({
+    id: row.id,
+    title: row.title || row.characterName,
+    character: {
+      id: row.characterId,
+      name: row.characterName,
+      tagline: row.characterTagline,
+      avatar_url: row.characterAvatarUrl,
+    },
+    last_message: lastMessageByChat.get(row.id) ?? null,
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  }));
+}
+
+export async function getChatForUser(
+  id: string,
+  userId: string,
+): Promise<ChatDetailDto | null> {
+  const [row] = await db
+    .select({
+      id: chats.id,
+      title: chats.title,
+      createdAt: chats.createdAt,
+      updatedAt: chats.updatedAt,
+      characterId: characters.id,
+      characterName: characters.name,
+      characterTagline: characters.tagline,
+      characterDescription: characters.description,
+      characterPersona: characters.persona,
+      characterExampleDialogue: characters.exampleDialogue,
+      characterAvatarUrl: characters.avatarUrl,
+    })
+    .from(chats)
+    .innerJoin(characters, eq(chats.characterId, characters.id))
+    .where(and(eq(chats.id, id), eq(chats.userId, userId)))
+    .limit(1);
+
+  if (!row) {
+    return null;
+  }
+
+  const chatMessages = await db
+    .select()
+    .from(messages)
+    .where(and(eq(messages.chatId, id), eq(messages.userId, userId)))
+    .orderBy(asc(messages.createdAt), asc(messages.id));
+
+  return {
+    id: row.id,
+    title: row.title || row.characterName,
+    character: {
+      id: row.characterId,
+      name: row.characterName,
+      tagline: row.characterTagline,
+      description: row.characterDescription,
+      persona: row.characterPersona,
+      example_dialogue: row.characterExampleDialogue,
+      avatar_url: row.characterAvatarUrl,
+    },
+    last_message: chatMessages.at(-1)?.content ?? null,
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+    messages: chatMessages.map(toMessageDto),
+  };
+}
+
+export async function saveExchange({
+  chatId,
+  userId,
+  userContent,
+  replyContent,
+}: {
+  chatId: string;
+  userId: string;
+  userContent: string;
+  replyContent: string;
+}): Promise<{ userMessage: ChatMessageDto; reply: ChatMessageDto }> {
+  return db.transaction(async (tx) => {
+    const [userMessage] = await tx
+      .insert(messages)
+      .values({
+        userId,
+        chatId,
+        role: "user",
+        content: userContent,
+      })
+      .returning();
+
+    const [reply] = await tx
+      .insert(messages)
+      .values({
+        userId,
+        chatId,
+        role: "assistant",
+        content: replyContent,
+      })
+      .returning();
+
+    await tx
+      .update(chats)
+      .set({ updatedAt: new Date() })
+      .where(and(eq(chats.id, chatId), eq(chats.userId, userId)));
+
+    return {
+      userMessage: toMessageDto(userMessage),
+      reply: toMessageDto(reply),
+    };
+  });
+}
+````
+
+### `lib/llm.ts`
+
+````ts
+// path: lib/llm.ts
+import "server-only";
+
+import type { CompletionMessage } from "@/lib/chat-prompt";
+import { REPLY_MAX_TOKENS } from "@/lib/roleplay";
+
+const DEFAULT_MODEL = "koboldcpp";
+const REQUEST_TIMEOUT_MS = 55_000;
+
+export class LlmError extends Error {
+  status: number;
+
+  constructor(message: string, status = 502) {
+    super(message);
+    this.name = "LlmError";
+    this.status = status;
+  }
+}
+
+export async function callChatCompletion({
+  messages,
+  temperature,
+  stop,
+}: {
+  messages: CompletionMessage[];
+  temperature: number;
+  stop: string[];
+}): Promise<string> {
+  const baseUrl = process.env.LLM_BASE_URL?.trim().replace(/\/+$/, "");
+  if (!baseUrl) {
+    throw new LlmError(
+      "The model is not configured. Set LLM_BASE_URL on the server.",
+      503,
+    );
+  }
+
+  const apiKey = process.env.LLM_API_KEY?.trim();
+  const model = process.env.LLM_MODEL?.trim() || DEFAULT_MODEL;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+      },
+      body: JSON.stringify({
+        model,
+        messages,
+        max_tokens: REPLY_MAX_TOKENS,
+        temperature,
+        stop,
+        stream: false,
+      }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const detail = (await response.text().catch(() => "")).slice(0, 300);
+      console.error("LLM request failed", response.status, detail);
+      throw new LlmError("The model did not answer. Try again.", 502);
+    }
+
+    const data = (await response.json()) as {
+      choices?: Array<{ message?: { content?: unknown } }>;
+    };
+    const content = data.choices?.[0]?.message?.content;
+
+    if (typeof content !== "string" || content.trim().length === 0) {
+      throw new LlmError("The model returned an empty reply. Try again.", 502);
+    }
+
+    return content;
+  } catch (error) {
+    if (error instanceof LlmError) {
+      throw error;
+    }
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new LlmError(
+        "The model took too long to answer. Try again.",
+        504,
+      );
+    }
+    console.error("LLM request error", error);
+    throw new LlmError("Could not reach the model. Try again.", 502);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+````
+
+### `lib/roleplay.ts`
+
+````ts
+// path: lib/roleplay.ts
+export const REPLY_MAX_TOKENS = 200;
+
+export function buildStopSequences(userName: string): string[] {
+  return [`\n${userName}:`, "\nUser:", "<|im_end|>"];
+}
+
+export function ROLEPLAY_RULES(charName: string, userName: string): string {
+  return `You are ${charName}, in a one-on-one roleplay chat with ${userName}.
+Rules:
+- Stay in character at all times. Never mention being an AI or a language model.
+- Reply in 2 to 4 short sentences. Never write more than 4 sentences.
+- Write actions in *italics* and spoken words in plain text.
+- Never speak, act, or decide for ${userName}. Only write ${charName}'s part.
+- Do not write the other person's reply or start a new line with a name label.
+- React to what ${userName} just said, then move the scene forward a little.
+- Do not summarize, narrate for several turns, or add a moral or conclusion.`;
+}
+
+export function estimateTokens(text: string): number {
+  return Math.ceil(text.length / 4);
+}
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Removes a leading character label and any stop token the model echoed back.
+ * The roleplay rules forbid name labels, but small local models still add them.
+ */
+export function cleanReply(text: string, charName: string): string {
+  const withoutStop = text.replace(/<\|im_end\|>/g, "").trim();
+  const label = new RegExp(`^${escapeRegExp(charName)}\\s*:\\s*`, "i");
+  return trimToCompleteSentence(withoutStop.replace(label, "").trim()).trim();
+}
+
+const CLOSING_CHARACTERS = new Set(["*", '"', "”", "’", "'", ")"]);
+
+function consumeClosingCharacters(text: string, start: number) {
+  let index = start;
+  while (index < text.length && CLOSING_CHARACTERS.has(text[index])) {
+    index += 1;
+  }
+  return index;
+}
+
+/**
+ * Removes a trailing incomplete fragment left by a max-token cut.
+ *
+ * Only punctuation that ends a sentence counts. Decimal points such as the
+ * dot in "3.5" are ignored, and a run of dots is treated as one ellipsis.
+ */
+export function trimToCompleteSentence(text: string): string {
+  if (text.length === 0) {
+    return text;
+  }
+
+  let lastSentenceEnd = -1;
+  let index = 0;
+
+  while (index < text.length) {
+    const character = text[index];
+
+    if (character === "!" || character === "?" || character === "…") {
+      lastSentenceEnd = consumeClosingCharacters(text, index + 1);
+      index += 1;
+      continue;
+    }
+
+    if (character === ".") {
+      const previous = text[index - 1];
+      const next = text[index + 1];
+
+      if (next === ".") {
+        let end = index;
+        while (text[end + 1] === ".") {
+          end += 1;
+        }
+        lastSentenceEnd = consumeClosingCharacters(text, end + 1);
+        index = end + 1;
+        continue;
+      }
+
+      if (
+        previous !== undefined &&
+        next !== undefined &&
+        /\d/.test(previous) &&
+        /\d/.test(next)
+      ) {
+        index += 1;
+        continue;
+      }
+
+      lastSentenceEnd = consumeClosingCharacters(text, index + 1);
+      index += 1;
+      continue;
+    }
+
+    index += 1;
+  }
+
+  if (lastSentenceEnd === -1) {
+    return text;
+  }
+
+  if (text.slice(lastSentenceEnd).trim().length === 0) {
+    return text;
+  }
+
+  return text.slice(0, lastSentenceEnd).trimEnd();
+}
+````
+
+### `lib/roleplay.test.ts`
+
+````ts
+// path: lib/roleplay.test.ts
+import { describe, expect, it } from "vitest";
+
+import {
+  buildStopSequences,
+  cleanReply,
+  trimToCompleteSentence,
+} from "./roleplay";
+
+describe("trimToCompleteSentence", () => {
+  it("returns complete text unchanged", () => {
+    expect(trimToCompleteSentence("She waves.")).toBe("She waves.");
+  });
+
+  it("removes a fragment cut off mid-sentence", () => {
+    expect(trimToCompleteSentence("She waves. She turns to lea")).toBe(
+      "She waves.",
+    );
+  });
+
+  it("keeps a finished trailing italics action", () => {
+    expect(trimToCompleteSentence("She waves. *She smiles.*")).toBe(
+      "She waves. *She smiles.*",
+    );
+  });
+
+  it("removes an unfinished trailing italics action", () => {
+    expect(trimToCompleteSentence("She waves. *She smi")).toBe("She waves.");
+  });
+
+  it("handles an ellipsis cut before the next sentence", () => {
+    expect(trimToCompleteSentence("I don't know… maybe we shou")).toBe(
+      "I don't know…",
+    );
+    expect(trimToCompleteSentence("I don't know... maybe we shou")).toBe(
+      "I don't know...",
+    );
+  });
+
+  it("keeps a closing quote after the sentence end", () => {
+    expect(
+      trimToCompleteSentence('She said, "Hello." Then she lef'),
+    ).toBe('She said, "Hello."');
+  });
+
+  it("returns text with no sentence punctuation unchanged", () => {
+    expect(trimToCompleteSentence("just a fragment")).toBe("just a fragment");
+  });
+
+  it("returns an empty string unchanged", () => {
+    expect(trimToCompleteSentence("")).toBe("");
+  });
+
+  it("does not treat a decimal point as a sentence end", () => {
+    expect(trimToCompleteSentence("It costs 3.5 apples")).toBe(
+      "It costs 3.5 apples",
+    );
+    expect(trimToCompleteSentence("It costs 3.5 dollars. Then")).toBe(
+      "It costs 3.5 dollars.",
+    );
+  });
+
+  it("handles multiple complete sentences", () => {
+    expect(trimToCompleteSentence("First. Second! Third?")).toBe(
+      "First. Second! Third?",
+    );
+  });
+
+  it("keeps trailing whitespace when the text is already complete", () => {
+    expect(trimToCompleteSentence("Hello.   ")).toBe("Hello.   ");
+  });
+});
+
+describe("cleanReply", () => {
+  it("removes a leading character label", () => {
+    expect(cleanReply("Mara: *She smiles.*", "Mara")).toBe("*She smiles.*");
+  });
+
+  it("removes an echoed stop token", () => {
+    expect(cleanReply("*She smiles.* <|im_end|>", "Mara")).toBe(
+      "*She smiles.*",
+    );
+  });
+
+  it("leaves an unlabelled reply unchanged", () => {
+    expect(cleanReply("*She smiles.*", "Mara")).toBe("*She smiles.*");
+  });
+});
+
+describe("buildStopSequences", () => {
+  it("stops at the user name, the generic user label, and the chat token", () => {
+    expect(buildStopSequences("Ada")).toEqual([
+      "\nAda:",
+      "\nUser:",
+      "<|im_end|>",
+    ]);
+  });
+});
+````
+
+### `lib/user-profile.ts`
+
+````ts
+// path: lib/user-profile.ts
+import "server-only";
+
+import { eq } from "drizzle-orm";
+
+import { db } from "@/lib/db";
+import { userSettings, users } from "@/lib/db/schema";
+import { REPLY_MAX_TOKENS } from "@/lib/roleplay";
+
+export type UserProfile = {
+  id: string;
+  displayName: string;
+  persona: string;
+  temperature: number;
+  maxTokens: number;
+};
+
+export async function getUserProfile(userId: string): Promise<UserProfile> {
+  const [user] = await db
+    .select({ displayName: users.displayName })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+
+  const [settings] = await db
+    .select({
+      displayName: userSettings.displayName,
+      persona: userSettings.userPersona,
+      temperature: userSettings.temperature,
+      maxTokens: userSettings.maxTokens,
+    })
+    .from(userSettings)
+    .where(eq(userSettings.userId, userId))
+    .limit(1);
+
+  return {
+    id: userId,
+    displayName:
+      settings?.displayName?.trim() ||
+      user?.displayName?.trim() ||
+      "User",
+    persona: settings?.persona?.trim() ?? "",
+    temperature: settings?.temperature ?? 0.9,
+    maxTokens: settings?.maxTokens ?? REPLY_MAX_TOKENS,
+  };
+}
+````
+
+### `vitest.config.mts`
+
+````ts
+// path: vitest.config.mts
+import { fileURLToPath } from "node:url";
+
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  resolve: {
+    alias: {
+      "@": fileURLToPath(new URL("./", import.meta.url)),
+    },
+  },
+});
+````
+
+## Commands
+
+```bash
+npm install
+cp .env.example .env.local
+# Fill DATABASE_URL, APP_PASSWORD, and the LLM variables.
+npm run db:migrate
+npm run dev
+```
+
+```bash
+npm run test
+npx tsc --noEmit
+npm run build
+grep -ri "gradient" app components
+```
+
+## Manual test checklist
+
+1. Open `/` and `/chats` after login. Both load without a server error.
+2. Open a character and press Chat. The greeting appears and the chat is saved in `/chats`.
+3. Send a message with the model reachable. A waiting indicator appears, then the reply renders.
+4. Reload the chat. The user message and reply are still there in order.
+5. Send with Enter and add a newline with Shift+Enter. Empty messages cannot be sent.
+6. Point `LLM_BASE_URL` at a wrong port and send. A toast appears and the draft is restored.
+7. Open an unknown chat UUID. The page returns 404.
+8. Delete a character with chats. The conversations disappear from `/chats`.
+9. Resize to 360px. The four-item tab bar fits, tap targets are at least 44px, and there is no horizontal scroll.
+10. Toggle the theme. The neutral palette inverts and the choice persists.

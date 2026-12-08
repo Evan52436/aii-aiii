@@ -26,8 +26,8 @@ const userIdSchema = z.string().uuid();
  * - Owned writes:  WHERE id = :id AND user_id = :userId
  * - Public reads:  WHERE visibility = 'public' OR user_id = :userId
  *
- * M3 replaces the DEV_USER_ID fallback with the profile read from the signed
- * session cookie. No other data-access code should need to change.
+ * Profile login replaces the DEV_USER_ID fallback with the user read from the
+ * signed session cookie. No other data-access code should need to change.
  */
 export async function getCurrentUserId(): Promise<string> {
   const userId = userIdSchema.parse(

@@ -1,0 +1,141 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  buildPromptMessages,
+  buildSystemPrompt,
+  DEFAULT_CONTEXT_BUDGET,
+  fitHistoryToBudget,
+  parseContextBudget,
+  type PromptCharacter,
+} from "./chat-prompt";
+
+const character: PromptCharacter = {
+  name: "Mara",
+  tagline: "Keeper of the map room",
+  description: "She has spent thirty years cataloguing the coast.",
+  persona: "Dry, patient, and fond of precise directions.",
+  exampleDialogue: "{{char}}: You are late, {{user}}. The tide waits for no one.",
+};
+
+describe("buildSystemPrompt", () => {
+  it("includes the rules, character sheet, example dialogue, and user persona", () => {
+    const prompt = buildSystemPrompt({
+      character,
+      userName: "Ada",
+      userPersona: "A cartographer who distrusts maps.",
+    });
+
+    expect(prompt).toContain(
+      "You are Mara, in a one-on-one roleplay chat with Ada.",
+    );
+    expect(prompt).toContain("Description:\nShe has spent thirty years");
+    expect(prompt).toContain("Persona:\nDry, patient");
+    expect(prompt).toContain(
+      "Example dialogue:\nMara: You are late, Ada. The tide waits for no one.",
+    );
+    expect(prompt).toContain("About Ada:\nA cartographer who distrusts maps.");
+  });
+
+  it("skips empty optional sections", () => {
+    const prompt = buildSystemPrompt({
+      character: {
+        ...character,
+        tagline: "",
+        description: "",
+        exampleDialogue: "",
+      },
+      userName: "Ada",
+      userPersona: "  ",
+    });
+
+    expect(prompt).not.toContain("Tagline:");
+    expect(prompt).not.toContain("Description:");
+    expect(prompt).not.toContain("Example dialogue:");
+    expect(prompt).not.toContain("About Ada:");
+    expect(prompt).toContain("Persona:\nDry, patient");
+  });
+});
+
+describe("fitHistoryToBudget", () => {
+  const systemPrompt = "You are Mara.";
+  const history = [
+    { role: "assistant" as const, content: "a".repeat(400) },
+    { role: "user" as const, content: "b".repeat(40) },
+  ];
+
+  it("drops the oldest messages that do not fit", () => {
+    const fitted = fitHistoryToBudget({
+      systemPrompt,
+      history,
+      budget: 120,
+      reserve: 10,
+    });
+
+    expect(fitted).toEqual([history[1]]);
+  });
+
+  it("keeps the full history when it fits", () => {
+    const fitted = fitHistoryToBudget({
+      systemPrompt,
+      history,
+      budget: 300,
+      reserve: 10,
+    });
+
+    expect(fitted).toEqual(history);
+  });
+
+  it("always keeps the newest message, even when it exceeds the budget", () => {
+    const fitted = fitHistoryToBudget({
+      systemPrompt,
+      history,
+      budget: 1,
+      reserve: 200,
+    });
+
+    expect(fitted).toEqual([history[1]]);
+  });
+
+  it("falls back to the default budget for invalid input", () => {
+    const fitted = fitHistoryToBudget({
+      systemPrompt,
+      history,
+      budget: Number.NaN,
+    });
+
+    expect(fitted).toEqual(history);
+  });
+});
+
+describe("buildPromptMessages", () => {
+  it("prepends the system prompt to the fitted history", () => {
+    const prompt = buildPromptMessages({
+      systemPrompt: "You are Mara.",
+      history: [
+        { role: "assistant", content: "a".repeat(400) },
+        { role: "user", content: "Where is the harbour?" },
+      ],
+      budget: 120,
+      reserve: 10,
+    });
+
+    expect(prompt).toEqual([
+      { role: "system", content: "You are Mara." },
+      { role: "user", content: "Where is the harbour?" },
+    ]);
+  });
+});
+
+describe("parseContextBudget", () => {
+  it("uses the default when the value is missing or invalid", () => {
+    expect(parseContextBudget(undefined)).toBe(DEFAULT_CONTEXT_BUDGET);
+    expect(parseContextBudget("")).toBe(DEFAULT_CONTEXT_BUDGET);
+    expect(parseContextBudget("nope")).toBe(DEFAULT_CONTEXT_BUDGET);
+    expect(parseContextBudget("0")).toBe(DEFAULT_CONTEXT_BUDGET);
+    expect(parseContextBudget("-5")).toBe(DEFAULT_CONTEXT_BUDGET);
+  });
+
+  it("floors a valid positive number", () => {
+    expect(parseContextBudget("1234.9")).toBe(1234);
+  });
+});

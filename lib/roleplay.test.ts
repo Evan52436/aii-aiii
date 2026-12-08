@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { trimToCompleteSentence } from "./roleplay";
+import {
+  buildStopSequences,
+  cleanReply,
+  trimToCompleteSentence,
+} from "./roleplay";
 
 describe("trimToCompleteSentence", () => {
   it("returns complete text unchanged", () => {
@@ -63,5 +67,31 @@ describe("trimToCompleteSentence", () => {
 
   it("keeps trailing whitespace when the text is already complete", () => {
     expect(trimToCompleteSentence("Hello.   ")).toBe("Hello.   ");
+  });
+});
+
+describe("cleanReply", () => {
+  it("removes a leading character label", () => {
+    expect(cleanReply("Mara: *She smiles.*", "Mara")).toBe("*She smiles.*");
+  });
+
+  it("removes an echoed stop token", () => {
+    expect(cleanReply("*She smiles.* <|im_end|>", "Mara")).toBe(
+      "*She smiles.*",
+    );
+  });
+
+  it("leaves an unlabelled reply unchanged", () => {
+    expect(cleanReply("*She smiles.*", "Mara")).toBe("*She smiles.*");
+  });
+});
+
+describe("buildStopSequences", () => {
+  it("stops at the user name, the generic user label, and the chat token", () => {
+    expect(buildStopSequences("Ada")).toEqual([
+      "\nAda:",
+      "\nUser:",
+      "<|im_end|>",
+    ]);
   });
 });
