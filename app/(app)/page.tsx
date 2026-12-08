@@ -1,44 +1,49 @@
-import { ButtonLink } from "@/components/ui/button";
+import { Users } from "lucide-react";
+import type { Metadata } from "next";
 
-export default function HomePage() {
+import { CharacterBrowser } from "@/components/character-browser";
+import { EmptyState } from "@/components/empty-state";
+import { ButtonLink } from "@/components/ui/button";
+import { getCurrentUserId } from "@/lib/auth";
+import { listVisibleCharacters } from "@/lib/characters-data";
+
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Discover",
+};
+
+export default async function DiscoverPage() {
+  const userId = await getCurrentUserId();
+  const characters = await listVisibleCharacters(userId);
+
   return (
     <div>
-      <header className="max-w-2xl">
-        <p className="font-serif text-sm italic text-accent-strong">Backstage</p>
-        <h1 className="mt-2 text-balance font-serif text-4xl leading-[1.05] sm:text-5xl">
-          The room is quiet.
-        </h1>
-        <p className="mt-4 max-w-xl leading-7 text-muted">
-          No characters yet. Write a persona, give it a greeting, and this page
-          becomes the cast you come back to.
-        </p>
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-sm text-neutral-400">Discover</p>
+          <h1 className="mt-1 font-serif text-3xl text-neutral-100 sm:text-4xl">
+            Characters
+          </h1>
+          <p className="mt-2 max-w-xl leading-7 text-neutral-400">
+            Public characters and the ones you have written.
+          </p>
+        </div>
+        <ButtonLink href="/create">New character</ButtonLink>
       </header>
 
-      <div className="mt-7 flex flex-wrap items-center gap-3">
-        <ButtonLink href="/create">Create a character</ButtonLink>
-        <ButtonLink href="/characters" variant="secondary">
-          See my characters
-        </ButtonLink>
-      </div>
-
-      <div className="mt-12 grid gap-4 md:grid-cols-5">
-        <section className="rounded-2xl border border-border bg-surface p-6 md:col-span-3">
-          <h2 className="font-serif text-2xl">A room with one key</h2>
-          <p className="mt-2 text-sm leading-6 text-muted">
-            Characters, chats, and settings live in your own Postgres database.
-            The model answers from the address you choose, so the conversation
-            never routes through a stranger&apos;s server.
-          </p>
-        </section>
-
-        <section className="rounded-2xl border border-dashed border-border p-6 md:col-span-2">
-          <h2 className="font-serif text-2xl">A cast you can read</h2>
-          <p className="mt-2 text-sm leading-6 text-muted">
-            Portraits, taglines, and tags turn a list of names into a lineup you
-            can scan at a glance.
-          </p>
-        </section>
-      </div>
+      {characters.length === 0 ? (
+        <div className="mt-8">
+          <EmptyState
+            icon={Users}
+            title="No characters yet"
+            description="Write the first character. Give them a name, a voice, and a greeting, then they will appear here and in My Characters."
+            action={<ButtonLink href="/create">Create a character</ButtonLink>}
+          />
+        </div>
+      ) : (
+        <CharacterBrowser characters={characters} mode="discover" />
+      )}
     </div>
   );
 }

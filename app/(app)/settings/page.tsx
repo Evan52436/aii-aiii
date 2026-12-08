@@ -28,7 +28,7 @@ export default function SettingsPage() {
                 Appearance
               </h2>
               <p className="mt-1 text-sm leading-6 text-muted">
-                Dark is the default. Light keeps the same warm paper tone.
+                Dark is the default. Light inverts the same neutral palette.
               </p>
             </div>
             <ThemeToggle />

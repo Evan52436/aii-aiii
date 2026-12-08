@@ -46,7 +46,7 @@ export function LoginForm({ next }: { next: string }) {
   return (
     <form onSubmit={handleSubmit} className="mt-5 space-y-4" noValidate>
       <div>
-        <label htmlFor="password" className="text-sm font-medium">
+        <label htmlFor="password" className="text-sm font-medium text-neutral-200">
           Password
         </label>
         <div className="relative mt-1.5">
@@ -60,7 +60,7 @@ export function LoginForm({ next }: { next: string }) {
             onChange={(event) => setPassword(event.target.value)}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? "password-error" : undefined}
-            className="h-12 w-full rounded-xl border border-border bg-bg px-3 pr-14 text-base placeholder:text-muted"
+            className="h-12 w-full rounded-xl border border-neutral-800 bg-neutral-900 px-3 pr-14 text-base text-neutral-100 placeholder:text-neutral-500"
             placeholder="Your password"
           />
           <button
@@ -68,12 +68,12 @@ export function LoginForm({ next }: { next: string }) {
             onClick={() => setVisible((value) => !value)}
             aria-label={visible ? "Hide password" : "Show password"}
             title={visible ? "Hide password" : "Show password"}
-            className="absolute right-0.5 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-lg text-muted transition-colors hover:text-fg"
+            className="absolute right-0.5 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-lg text-neutral-400 transition-colors hover:text-neutral-100"
           >
             {visible ? (
-              <EyeOff className="size-4" aria-hidden />
+              <EyeOff className="size-4" aria-hidden="true" />
             ) : (
-              <Eye className="size-4" aria-hidden />
+              <Eye className="size-4" aria-hidden="true" />
             )}
           </button>
         </div>
@@ -83,9 +83,9 @@ export function LoginForm({ next }: { next: string }) {
         <p
           id="password-error"
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger"
+          className="flex items-start gap-2 rounded-xl border border-neutral-700 bg-neutral-800 px-3 py-2 text-sm text-neutral-200"
         >
-          <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
           {error}
         </p>
       ) : null}
@@ -97,7 +97,7 @@ export function LoginForm({ next }: { next: string }) {
       >
         {pending ? (
           <>
-            <Loader2 className="size-4 animate-spin" aria-hidden />
+            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
             Checking
           </>
         ) : (

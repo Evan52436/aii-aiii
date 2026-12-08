@@ -38,14 +38,14 @@ export function ThemeToggle({ className }: { className?: string }) {
       aria-label={`Switch to ${nextLabel} theme`}
       title={`Switch to ${nextLabel} theme`}
       className={cn(
-        "grid size-11 place-items-center rounded-xl border border-border text-muted transition-colors hover:bg-surface-2 hover:text-fg",
+        "grid size-11 place-items-center rounded-xl border border-neutral-800 text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100",
         className,
       )}
     >
       {theme === "dark" ? (
-        <Sun className="size-4" aria-hidden />
+        <Sun className="size-4" aria-hidden="true" />
       ) : (
-        <Moon className="size-4" aria-hidden />
+        <Moon className="size-4" aria-hidden="true" />
       )}
     </button>
   );

@@ -1,17 +1,29 @@
+import { Skeleton } from "@/components/ui/skeleton";
+
 export default function AppLoading() {
   return (
-    <div aria-busy="true" aria-live="polite" className="animate-pulse">
+    <div aria-busy="true" aria-live="polite">
       <span className="sr-only">Loading</span>
-      <div className="h-4 w-24 rounded bg-surface-2" />
-      <div className="mt-4 h-10 w-72 max-w-full rounded-lg bg-surface-2" />
-      <div className="mt-3 h-4 w-full max-w-md rounded bg-surface-2" />
-      <div className="mt-8 flex gap-3">
-        <div className="h-11 w-40 rounded-xl bg-surface-2" />
-        <div className="h-11 w-40 rounded-xl bg-surface-2" />
-      </div>
-      <div className="mt-12 grid gap-4 md:grid-cols-5">
-        <div className="h-36 rounded-2xl bg-surface-2 md:col-span-3" />
-        <div className="h-36 rounded-2xl bg-surface-2 md:col-span-2" />
+      <Skeleton className="h-4 w-24" />
+      <Skeleton className="mt-3 h-10 w-72 max-w-full" />
+      <Skeleton className="mt-3 h-4 w-full max-w-md" />
+      <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {Array.from({ length: 6 }).map((_, index) => (
+          <div
+            key={index}
+            className="rounded-2xl border border-neutral-800 bg-neutral-900 p-4"
+          >
+            <div className="flex items-start gap-3">
+              <Skeleton className="size-12 rounded-full" />
+              <div className="flex-1 space-y-2">
+                <Skeleton className="h-5 w-2/3" />
+                <Skeleton className="h-3 w-full" />
+                <Skeleton className="h-3 w-4/5" />
+              </div>
+            </div>
+            <Skeleton className="mt-4 h-9 w-full" />
+          </div>
+        ))}
       </div>
     </div>
   );

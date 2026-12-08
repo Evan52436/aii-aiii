@@ -7,7 +7,7 @@ export function BrandMark({ className }: { className?: string }) {
     <span
       aria-hidden="true"
       className={cn(
-        "grid size-9 shrink-0 place-items-center rounded-[11px] bg-accent text-accent-fg",
+        "grid size-9 shrink-0 place-items-center rounded-[11px] bg-neutral-100 text-neutral-950",
         className,
       )}
     >
@@ -30,7 +30,7 @@ export function Brand({
       className={cn("inline-flex items-center gap-2.5 rounded-lg", className)}
     >
       <BrandMark />
-      <span className="font-serif text-lg font-semibold tracking-tight">
+      <span className="font-serif text-lg font-semibold tracking-tight text-neutral-100">
         Greenroom
       </span>
     </Link>

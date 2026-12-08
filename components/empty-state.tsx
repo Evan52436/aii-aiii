@@ -13,12 +13,12 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="rounded-2xl border border-dashed border-border bg-surface/60 px-6 py-12 text-center md:py-16">
-      <span className="mx-auto grid size-12 place-items-center rounded-full bg-accent/10 text-accent-strong">
-        <Icon className="size-5" aria-hidden />
+    <div className="rounded-2xl border border-dashed border-neutral-800 bg-neutral-900 px-6 py-12 text-center md:py-16">
+      <span className="mx-auto grid size-12 place-items-center rounded-full bg-neutral-800 text-neutral-300">
+        <Icon className="size-5" aria-hidden="true" />
       </span>
-      <h2 className="mt-4 font-serif text-2xl">{title}</h2>
-      <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted">
+      <h2 className="mt-4 font-serif text-2xl text-neutral-100">{title}</h2>
+      <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-neutral-400">
         {description}
       </p>
       {action ? <div className="mt-6 flex justify-center">{action}</div> : null}

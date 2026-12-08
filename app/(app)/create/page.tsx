@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-import { ComingSoon } from "@/components/coming-soon";
+import { CharacterForm } from "@/components/character-form";
 
 export const metadata: Metadata = {
   title: "Create a character",
@@ -8,10 +8,19 @@ export const metadata: Metadata = {
 
 export default function CreateCharacterPage() {
   return (
-    <ComingSoon
-      title="The character editor opens next."
-      description="This is where you will write a persona, set a greeting, and give a character a face."
-      note="Persona, greeting, example dialogue, tags, and Character Card import are not wired up yet. The shell, theme, password gate, and database schema are in place."
-    />
+    <div className="mx-auto max-w-3xl">
+      <header className="mb-6">
+        <p className="text-sm text-neutral-400">Create</p>
+        <h1 className="mt-1 font-serif text-3xl text-neutral-100 sm:text-4xl">
+          A new character
+        </h1>
+        <p className="mt-2 max-w-xl leading-7 text-neutral-400">
+          The name and persona are required. Everything else can wait until
+          later.
+        </p>
+      </header>
+
+      <CharacterForm mode="create" />
+    </div>
   );
 }

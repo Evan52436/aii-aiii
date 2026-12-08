@@ -8,7 +8,7 @@ import {
   createSessionToken,
   SESSION_COOKIE,
   SESSION_MAX_AGE_SECONDS,
-} from "@/lib/auth";
+} from "@/lib/session-token";
 import { LOCAL_USER_ID } from "@/lib/user";
 
 const loginSchema = z.object({

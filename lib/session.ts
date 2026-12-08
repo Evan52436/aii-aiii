@@ -3,7 +3,11 @@ import "server-only";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
-import { SESSION_COOKIE, verifySessionToken, type Session } from "@/lib/auth";
+import {
+  SESSION_COOKIE,
+  verifySessionToken,
+  type Session,
+} from "@/lib/session-token";
 
 export async function getSession(): Promise<Session | null> {
   const jar = await cookies();

@@ -41,12 +41,12 @@ export function LogoutButton({
         disabled={busy}
         aria-label="Sign out"
         title={error ?? "Sign out"}
-        className="grid size-11 place-items-center rounded-xl border border-border text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-55"
+        className="grid size-11 place-items-center rounded-xl border border-neutral-800 text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 disabled:opacity-50"
       >
         {busy ? (
-          <Loader2 className="size-4 animate-spin" aria-hidden />
+          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
         ) : (
-          <LogOut className="size-4" aria-hidden />
+          <LogOut className="size-4" aria-hidden="true" />
         )}
       </button>
     );
@@ -61,14 +61,14 @@ export function LogoutButton({
         className={cn(buttonStyles({ variant: "secondary" }), "w-full")}
       >
         {busy ? (
-          <Loader2 className="size-4 animate-spin" aria-hidden />
+          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
         ) : (
-          <LogOut className="size-4" aria-hidden />
+          <LogOut className="size-4" aria-hidden="true" />
         )}
         {busy ? "Signing out" : "Sign out"}
       </button>
       {error ? (
-        <p role="alert" className="text-sm text-danger">
+        <p role="alert" className="text-sm text-neutral-300">
           {error}
         </p>
       ) : null}
