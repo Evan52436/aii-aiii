@@ -43,7 +43,7 @@ export function buildSystemPrompt({
   userName: string;
   userPersona: string;
 }): string {
-  const sections = [ROLEPLAY_RULES(character.name, userName)];
+  const sections: string[] = [];
 
   const sheet = [
     `Character: ${character.name}`,
@@ -58,7 +58,7 @@ export function buildSystemPrompt({
 
   if (character.exampleDialogue.trim()) {
     sections.push(
-      `Example dialogue:\n${fillPlaceholders(
+      `Example dialogue (style reference only, do not continue it):\n${fillPlaceholders(
         character.exampleDialogue.trim(),
         character.name,
         userName,
@@ -69,6 +69,8 @@ export function buildSystemPrompt({
   if (userPersona.trim()) {
     sections.push(`About ${userName}:\n${userPersona.trim()}`);
   }
+
+  sections.push(ROLEPLAY_RULES(character.name, userName));
 
   return sections.join("\n\n");
 }
@@ -158,7 +160,9 @@ export function normalizePromptHistory({
 
   const openingSection =
     opening.length > 0
-      ? `\n\nThe conversation already opened with your message:\n${opening.join("\n\n")}`
+      ? `\n\nThe conversation already opened with your message:\n${opening.join(
+          "\n\n",
+        )}\n\nContinue from that opening. Follow the roleplay rules above.`
       : "";
 
   return {

@@ -60,6 +60,41 @@ export function ChatView({
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
+    const viewport = window.visualViewport;
+    const root = document.documentElement;
+
+    if (!viewport) {
+      return;
+    }
+
+    const previousOverflow = document.body.style.overflow;
+    const previousRootOverflow = root.style.overflow;
+
+    const update = () => {
+      if (viewport.height <= 0) {
+        return;
+      }
+      root.style.setProperty("--chat-height", `${viewport.height}px`);
+      root.style.setProperty("--chat-top", `${viewport.offsetTop}px`);
+    };
+
+    update();
+    viewport.addEventListener("resize", update);
+    viewport.addEventListener("scroll", update);
+    root.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+
+    return () => {
+      viewport.removeEventListener("resize", update);
+      viewport.removeEventListener("scroll", update);
+      root.style.removeProperty("--chat-height");
+      root.style.removeProperty("--chat-top");
+      root.style.overflow = previousRootOverflow;
+      document.body.style.overflow = previousOverflow;
+    };
+  }, []);
+
+  useEffect(() => {
     const reduced = window.matchMedia(
       "(prefers-reduced-motion: reduce)",
     ).matches;
@@ -144,7 +179,13 @@ export function ChatView({
   }
 
   return (
-    <div className="flex h-dvh flex-col overscroll-none bg-neutral-950">
+    <div
+      className="fixed inset-x-0 flex flex-col overscroll-none bg-neutral-950 md:left-[76px]"
+      style={{
+        top: "var(--chat-top, 0px)",
+        height: "var(--chat-height, 100dvh)",
+      }}
+    >
       <header className="grid h-16 shrink-0 grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 border-b border-neutral-800 px-2 md:h-[72px] md:px-4">
         <Link
           href="/chats"

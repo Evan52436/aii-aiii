@@ -27,14 +27,32 @@ describe("buildSystemPrompt", () => {
     });
 
     expect(prompt).toContain(
-      "You are Mara, in a one-on-one roleplay chat with Ada.",
+      "You are Mara, in a private one-on-one roleplay chat with Ada.",
     );
     expect(prompt).toContain("Description:\nShe has spent thirty years");
     expect(prompt).toContain("Persona:\nDry, patient");
     expect(prompt).toContain(
-      "Example dialogue:\nMara: You are late, Ada. The tide waits for no one.",
+      "Example dialogue (style reference only, do not continue it):\nMara: You are late, Ada. The tide waits for no one.",
     );
     expect(prompt).toContain("About Ada:\nA cartographer who distrusts maps.");
+    expect(prompt).toContain(
+      "Do not change location, skip time, introduce a new subject, or resolve the scene",
+    );
+  });
+
+  it("ends with the roleplay rules so small models keep them in view", () => {
+    const prompt = buildSystemPrompt({
+      character,
+      userName: "Ada",
+      userPersona: "A cartographer who distrusts maps.",
+    });
+
+    expect(prompt.indexOf("Stay in the scene:")).toBeGreaterThan(
+      prompt.indexOf("About Ada:"),
+    );
+    expect(prompt.indexOf("Stay in the scene:")).toBeGreaterThan(
+      prompt.indexOf("Example dialogue"),
+    );
   });
 
   it("skips empty optional sections", () => {
@@ -125,6 +143,9 @@ describe("normalizePromptHistory", () => {
       "The conversation already opened with your message:",
     );
     expect(normalized.systemPrompt).toContain("*She looks up.* You are late.");
+    expect(normalized.systemPrompt.endsWith("Follow the roleplay rules above.")).toBe(
+      true,
+    );
   });
 
   it("merges consecutive messages with the same role", () => {

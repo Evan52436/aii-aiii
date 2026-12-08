@@ -248,6 +248,46 @@ in this order:
 
 After the tunnel works, open `/chats/[id]` and send the message again.
 
+## Model performance on CPU
+
+The project was tested with Gemma 3 4B IT abliterated Q4_K_M on an Intel
+i7-13620H with no dedicated GPU. The model runs on CPU through llama.cpp
+OpenVINO. Short replies are limited by token generation speed, not by the
+prompt or a safety pass.
+
+Use this launch shape on the laptop:
+
+```bash
+GGML_OPENVINO_DEVICE=CPU llama-server \
+  -m "/path/to/gemma-3-4b-it-abliterated.q4_k_m.gguf" \
+  --host 127.0.0.1 \
+  --port 5001 \
+  --api-key "YOUR_KEY" \
+  -c 8192 \
+  -t 8 \
+  -fa off
+```
+
+- `-fa off` is the biggest win. With flash attention on, generation fell from
+  about 9.7 to 3.2 tokens/s once the context reached 1,700 tokens. With it off,
+  the same context ran at about 5.6 tokens/s with 8 threads.
+- `-t 8` was the best thread count on this CPU. 6 threads gave about 4.8
+  tokens/s; 12 or 16 did not improve on 8.
+- Keep the OpenVINO backend active. Forcing `-ngl 0` (pure ggml CPU) dropped the
+  same test to 0.12 tokens/s on this build.
+- Generation slows as context grows: about 9.6 tokens/s at an empty context,
+  6.1 at 1,000 tokens, 4.9 at 2,000, and 4.3 at 4,000. Set
+  `CONTEXT_BUDGET=3000` in Vercel to keep the history shorter and replies
+  faster. The server context can stay at 8192; the budget controls how much
+  history the app sends.
+- Prompt processing is not the bottleneck. It runs around 100 tokens/s, while a
+  35 to 50 token reply is dominated by generation time. A live 37-token reply
+  at 345 context took about 10.5s total, with 7.2s in generation.
+- For faster replies, use a smaller model or a lower quantization. For more
+  coherent roleplay, a 7B model helps but will be slower on this CPU.
+- The model is abliterated, so there is no separate moderation pass adding
+  latency. Scene drift is an instruction-following limit.
+
 ## Auth and user identity
 
 There is no account system. The login is still the single shared password from
@@ -300,11 +340,13 @@ with HTTP `400`.
 
 The model is never called from the browser. `LLM_BASE_URL`, `LLM_API_KEY`, and
 `LLM_MODEL` are read on the server in `lib/llm.ts`. Chat replies are
-non-streaming in this milestone: the UI shows a waiting indicator, then renders
+non-streaming in this milestone: the UI shows a typing indicator, then renders
 the complete reply. Before sending, the stored greeting is folded into the
 system prompt and consecutive same-role messages are merged, so chat templates
 that require alternating `user`/`assistant` messages receive a valid user-first
-history.
+history. The system prompt puts the character sheet, example dialogue, and user
+persona first, then ends with the roleplay rules, so small models keep the
+scene constraints in view.
 
 ## Database notes
 
@@ -1297,6 +1339,41 @@ export function ChatView({
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
+    const viewport = window.visualViewport;
+    const root = document.documentElement;
+
+    if (!viewport) {
+      return;
+    }
+
+    const previousOverflow = document.body.style.overflow;
+    const previousRootOverflow = root.style.overflow;
+
+    const update = () => {
+      if (viewport.height <= 0) {
+        return;
+      }
+      root.style.setProperty("--chat-height", `${viewport.height}px`);
+      root.style.setProperty("--chat-top", `${viewport.offsetTop}px`);
+    };
+
+    update();
+    viewport.addEventListener("resize", update);
+    viewport.addEventListener("scroll", update);
+    root.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+
+    return () => {
+      viewport.removeEventListener("resize", update);
+      viewport.removeEventListener("scroll", update);
+      root.style.removeProperty("--chat-height");
+      root.style.removeProperty("--chat-top");
+      root.style.overflow = previousRootOverflow;
+      document.body.style.overflow = previousOverflow;
+    };
+  }, []);
+
+  useEffect(() => {
     const reduced = window.matchMedia(
       "(prefers-reduced-motion: reduce)",
     ).matches;
@@ -1381,7 +1458,13 @@ export function ChatView({
   }
 
   return (
-    <div className="flex h-dvh flex-col overscroll-none bg-neutral-950">
+    <div
+      className="fixed inset-x-0 flex flex-col overscroll-none bg-neutral-950 md:left-[76px]"
+      style={{
+        top: "var(--chat-top, 0px)",
+        height: "var(--chat-height, 100dvh)",
+      }}
+    >
       <header className="grid h-16 shrink-0 grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 border-b border-neutral-800 px-2 md:h-[72px] md:px-4">
         <Link
           href="/chats"
@@ -1902,7 +1985,7 @@ export function buildSystemPrompt({
   userName: string;
   userPersona: string;
 }): string {
-  const sections = [ROLEPLAY_RULES(character.name, userName)];
+  const sections: string[] = [];
 
   const sheet = [
     `Character: ${character.name}`,
@@ -1917,7 +2000,7 @@ export function buildSystemPrompt({
 
   if (character.exampleDialogue.trim()) {
     sections.push(
-      `Example dialogue:\n${fillPlaceholders(
+      `Example dialogue (style reference only, do not continue it):\n${fillPlaceholders(
         character.exampleDialogue.trim(),
         character.name,
         userName,
@@ -1928,6 +2011,8 @@ export function buildSystemPrompt({
   if (userPersona.trim()) {
     sections.push(`About ${userName}:\n${userPersona.trim()}`);
   }
+
+  sections.push(ROLEPLAY_RULES(character.name, userName));
 
   return sections.join("\n\n");
 }
@@ -2017,7 +2102,9 @@ export function normalizePromptHistory({
 
   const openingSection =
     opening.length > 0
-      ? `\n\nThe conversation already opened with your message:\n${opening.join("\n\n")}`
+      ? `\n\nThe conversation already opened with your message:\n${opening.join(
+          "\n\n",
+        )}\n\nContinue from that opening. Follow the roleplay rules above.`
       : "";
 
   return {
@@ -2089,14 +2176,32 @@ describe("buildSystemPrompt", () => {
     });
 
     expect(prompt).toContain(
-      "You are Mara, in a one-on-one roleplay chat with Ada.",
+      "You are Mara, in a private one-on-one roleplay chat with Ada.",
     );
     expect(prompt).toContain("Description:\nShe has spent thirty years");
     expect(prompt).toContain("Persona:\nDry, patient");
     expect(prompt).toContain(
-      "Example dialogue:\nMara: You are late, Ada. The tide waits for no one.",
+      "Example dialogue (style reference only, do not continue it):\nMara: You are late, Ada. The tide waits for no one.",
     );
     expect(prompt).toContain("About Ada:\nA cartographer who distrusts maps.");
+    expect(prompt).toContain(
+      "Do not change location, skip time, introduce a new subject, or resolve the scene",
+    );
+  });
+
+  it("ends with the roleplay rules so small models keep them in view", () => {
+    const prompt = buildSystemPrompt({
+      character,
+      userName: "Ada",
+      userPersona: "A cartographer who distrusts maps.",
+    });
+
+    expect(prompt.indexOf("Stay in the scene:")).toBeGreaterThan(
+      prompt.indexOf("About Ada:"),
+    );
+    expect(prompt.indexOf("Stay in the scene:")).toBeGreaterThan(
+      prompt.indexOf("Example dialogue"),
+    );
   });
 
   it("skips empty optional sections", () => {
@@ -2187,6 +2292,9 @@ describe("normalizePromptHistory", () => {
       "The conversation already opened with your message:",
     );
     expect(normalized.systemPrompt).toContain("*She looks up.* You are late.");
+    expect(normalized.systemPrompt.endsWith("Follow the roleplay rules above.")).toBe(
+      true,
+    );
   });
 
   it("merges consecutive messages with the same role", () => {
@@ -2805,15 +2913,21 @@ export function buildStopSequences(userName: string): string[] {
 }
 
 export function ROLEPLAY_RULES(charName: string, userName: string): string {
-  return `You are ${charName}, in a one-on-one roleplay chat with ${userName}.
-Rules:
-- Stay in character at all times. Never mention being an AI or a language model.
-- Reply in 2 to 4 short sentences. Never write more than 4 sentences.
-- Write actions in *italics* and spoken words in plain text.
-- Never speak, act, or decide for ${userName}. Only write ${charName}'s part.
-- Do not write the other person's reply or start a new line with a name label.
-- React to what ${userName} just said, then move the scene forward a little.
-- Do not summarize, narrate for several turns, or add a moral or conclusion.`;
+  return `You are ${charName}, in a private one-on-one roleplay chat with ${userName}.
+
+Stay in character:
+- Treat the scene as real. Never mention being an AI, a model, or a chatbot. Never add warnings, disclaimers, apologies, or out-of-character notes.
+- Write only ${charName}'s next turn. Never speak, act, think, or decide for ${userName}.
+- Do not write ${userName}'s reply, and do not start a line with a name label.
+
+Stay in the scene:
+- Continue the current moment and topic. Do not change location, skip time, introduce a new subject, or resolve the scene unless ${userName} does.
+- React to what ${userName} just said or did. If they slow down or repeat themselves, stay with them instead of redirecting.
+- End on something ${userName} can answer: a line of dialogue, a small action, or a question. Do not summarize or wrap up.
+
+Style:
+- Write 2 to 4 short sentences. One short paragraph is enough.
+- Put actions and body language in *italics*. Put spoken words in plain text.`;
 }
 
 export function estimateTokens(text: string): number {
@@ -3106,10 +3220,11 @@ grep -ri "gradient" app components
 3. Send a message with the model reachable. A typing indicator appears, then the reply renders.
 4. Reload the chat. The user message and reply are still there in order.
 5. Send with Enter and add a newline with Shift+Enter. Empty messages cannot be sent.
-6. On a phone, the chat fills the screen with no outer card, the app header and tab bar are hidden, and the composer stays above the keyboard and safe area.
+6. On a phone, the chat fills the screen with no outer card, the app header and tab bar are hidden, and the composer stays above the keyboard and safe area. The page itself must not pan upward when the keyboard opens.
 7. Send `*runs around*` and check that "runs around" renders in italics. Unmatched asterisks stay literal.
-8. Point `LLM_BASE_URL` at a wrong port and send. A toast appears and the draft is restored.
-9. Open an unknown chat UUID. The page returns 404.
-10. Delete a character with chats. The conversations disappear from `/chats`.
-11. Resize to 360px. The chat header and composer fit, tap targets are at least 44px, and there is no horizontal scroll.
-12. Toggle the theme. The neutral palette inverts and the choice persists in both the chat and the rest of the shell.
+8. Ask the character to stay in the current moment. The reply should continue the same topic instead of skipping ahead, changing location, or summarizing.
+9. Point `LLM_BASE_URL` at a wrong port and send. A toast appears and the draft is restored.
+10. Open an unknown chat UUID. The page returns 404.
+11. Delete a character with chats. The conversations disappear from `/chats`.
+12. Resize to 360px. The chat header and composer fit, tap targets are at least 44px, and there is no horizontal scroll.
+13. Toggle the theme. The neutral palette inverts and the choice persists in both the chat and the rest of the shell.

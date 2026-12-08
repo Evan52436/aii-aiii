@@ -178,6 +178,46 @@ in this order:
 
 After the tunnel works, open `/chats/[id]` and send the message again.
 
+## Model performance on CPU
+
+The project was tested with Gemma 3 4B IT abliterated Q4_K_M on an Intel
+i7-13620H with no dedicated GPU. The model runs on CPU through llama.cpp
+OpenVINO. Short replies are limited by token generation speed, not by the
+prompt or a safety pass.
+
+Use this launch shape on the laptop:
+
+```bash
+GGML_OPENVINO_DEVICE=CPU llama-server \
+  -m "/path/to/gemma-3-4b-it-abliterated.q4_k_m.gguf" \
+  --host 127.0.0.1 \
+  --port 5001 \
+  --api-key "YOUR_KEY" \
+  -c 8192 \
+  -t 8 \
+  -fa off
+```
+
+- `-fa off` is the biggest win. With flash attention on, generation fell from
+  about 9.7 to 3.2 tokens/s once the context reached 1,700 tokens. With it off,
+  the same context ran at about 5.6 tokens/s with 8 threads.
+- `-t 8` was the best thread count on this CPU. 6 threads gave about 4.8
+  tokens/s; 12 or 16 did not improve on 8.
+- Keep the OpenVINO backend active. Forcing `-ngl 0` (pure ggml CPU) dropped the
+  same test to 0.12 tokens/s on this build.
+- Generation slows as context grows: about 9.6 tokens/s at an empty context,
+  6.1 at 1,000 tokens, 4.9 at 2,000, and 4.3 at 4,000. Set
+  `CONTEXT_BUDGET=3000` in Vercel to keep the history shorter and replies
+  faster. The server context can stay at 8192; the budget controls how much
+  history the app sends.
+- Prompt processing is not the bottleneck. It runs around 100 tokens/s, while a
+  35 to 50 token reply is dominated by generation time. A live 37-token reply
+  at 345 context took about 10.5s total, with 7.2s in generation.
+- For faster replies, use a smaller model or a lower quantization. For more
+  coherent roleplay, a 7B model helps but will be slower on this CPU.
+- The model is abliterated, so there is no separate moderation pass adding
+  latency. Scene drift is an instruction-following limit.
+
 ## Auth and user identity
 
 There is no account system. The login is still the single shared password from
@@ -230,11 +270,13 @@ with HTTP `400`.
 
 The model is never called from the browser. `LLM_BASE_URL`, `LLM_API_KEY`, and
 `LLM_MODEL` are read on the server in `lib/llm.ts`. Chat replies are
-non-streaming in this milestone: the UI shows a waiting indicator, then renders
+non-streaming in this milestone: the UI shows a typing indicator, then renders
 the complete reply. Before sending, the stored greeting is folded into the
 system prompt and consecutive same-role messages are merged, so chat templates
 that require alternating `user`/`assistant` messages receive a valid user-first
-history.
+history. The system prompt puts the character sheet, example dialogue, and user
+persona first, then ends with the roleplay rules, so small models keep the
+scene constraints in view.
 
 ## Database notes
 
