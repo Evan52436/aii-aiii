@@ -1,4 +1,6 @@
-export const REPLY_MAX_TOKENS = 200;
+// Caps the reply length. Decode runs at about 7 tokens/s on an 8B CPU model, so
+// 100 tokens is roughly 14 seconds of generation. Raise it for longer prose.
+export const REPLY_MAX_TOKENS = 100;
 
 export function buildStopSequences(userName: string): string[] {
   return [`\n${userName}:`, "\nUser:", "<|im_end|>"];

@@ -4,7 +4,10 @@ import {
   ROLEPLAY_RULES,
 } from "@/lib/roleplay";
 
-export const DEFAULT_CONTEXT_BUDGET = 6000;
+// Keep this well under the server's `-c` context. A prompt longer than the
+// server context is rejected with HTTP 400 rather than truncated. Lower budgets
+// also keep decode fast, since attention slows as context grows.
+export const DEFAULT_CONTEXT_BUDGET = 3000;
 
 export type PromptCharacter = {
   name: string;

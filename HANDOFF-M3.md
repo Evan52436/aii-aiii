@@ -60,8 +60,9 @@ DEV_USER_ID=00000000-0000-4000-8000-000000000001
 LLM_BASE_URL=http://localhost:5001/v1
 LLM_API_KEY=
 LLM_MODEL=koboldcpp
-# Prompt token budget shared by the system prompt and recent history.
-CONTEXT_BUDGET=6000
+# Prompt token budget shared by the system prompt and recent history. Keep it
+# below the model server's `-c` value; longer prompts are rejected, not trimmed.
+CONTEXT_BUDGET=3000
 ````
 
 ### `README.md`
@@ -186,7 +187,7 @@ Environment variable changes require a new deployment.
 | `LLM_BASE_URL` | OpenAI-compatible base URL including `/v1` |
 | `LLM_API_KEY` | The local server's API key |
 | `LLM_MODEL` | Model name sent to `/chat/completions` |
-| `CONTEXT_BUDGET` | Prompt token budget, default `6000` |
+| `CONTEXT_BUDGET` | Prompt token budget, default `3000`. Must stay below the model server's `-c` |
 
 The LLM variables are required for chat. If `LLM_BASE_URL` is missing, the chat
 screen still loads but sending a message returns a clear configuration error.
@@ -250,41 +251,46 @@ After the tunnel works, open `/chats/[id]` and send the message again.
 
 ## Model performance on CPU
 
-The project was tested with Gemma 3 4B IT abliterated Q4_K_M on an Intel
-i7-13620H with no dedicated GPU. The model runs on CPU through llama.cpp
-OpenVINO. Short replies are limited by token generation speed, not by the
-prompt or a safety pass.
+Tested on an Intel i7-13620H with 16 GB of soldered LPDDR5 and no dedicated GPU.
 
-Use this launch shape on the laptop:
+**Use the upstream llama.cpp CPU build, not the OpenVINO build.** The OpenVINO
+backend dequantizes Q4 weights into bf16 at load time. A 2.31 GiB 4B model took
+7.2 GiB of anonymous memory and decoded at 4.3 to 5 tokens/s. The same model on
+the upstream CPU build keeps the weights quantized, needs 2.6 GiB, and decodes
+at 15.5 tokens/s. An 8B Q4 fits in about 5 GiB on the upstream build and would
+not fit at all once expanded.
+
+Launch shape on the laptop:
 
 ```bash
-GGML_OPENVINO_DEVICE=CPU llama-server \
-  -m "/path/to/gemma-3-4b-it-abliterated.q4_k_m.gguf" \
+llama-server \
+  -m "/path/to/model.gguf" \
   --host 127.0.0.1 \
   --port 5001 \
   --api-key "YOUR_KEY" \
   -c 8192 \
   -t 8 \
-  -fa off
+  -fa on \
+  -np 1 \
+  --no-webui
 ```
 
-- `-fa off` is the biggest win. With flash attention on, generation fell from
-  about 9.7 to 3.2 tokens/s once the context reached 1,700 tokens. With it off,
-  the same context ran at about 5.6 tokens/s with 8 threads.
-- `-t 8` was the best thread count on this CPU. 6 threads gave about 4.8
-  tokens/s; 12 or 16 did not improve on 8.
-- Keep the OpenVINO backend active. Forcing `-ngl 0` (pure ggml CPU) dropped the
-  same test to 0.12 tokens/s on this build.
-- Generation slows as context grows: about 9.6 tokens/s at an empty context,
-  6.1 at 1,000 tokens, 4.9 at 2,000, and 4.3 at 4,000. Set
-  `CONTEXT_BUDGET=3000` in Vercel to keep the history shorter and replies
-  faster. The server context can stay at 8192; the budget controls how much
-  history the app sends.
-- Prompt processing is not the bottleneck. It runs around 100 tokens/s, while a
-  35 to 50 token reply is dominated by generation time. A live 37-token reply
-  at 345 context took about 10.5s total, with 7.2s in generation.
-- For faster replies, use a smaller model or a lower quantization. For more
-  coherent roleplay, a 7B model helps but will be slower on this CPU.
+- `-c` must be at least `CONTEXT_BUDGET` plus `REPLY_MAX_TOKENS`. A prompt longer
+  than the server context returns HTTP 400; llama-server does not truncate it.
+- `-fa on` works on this build and is slightly faster than off at 2k context.
+- `-t 8` suits the 6 P-cores plus 4 E-cores. 6 to 16 threads stayed within 5% on
+  a 4B model, so thread count is not a big lever here.
+- Measured decode speed on the upstream build: 4B Q4 `15.5` tokens/s, 7B Q6
+  `7.7` tokens/s, 8B Q4 about `7` to `8` tokens/s.
+- Generation is memory-bandwidth bound. Every token streams the whole weight
+  file, so an 8B Q4 (4.92 GB) at 7 tokens/s is about 34 GB/s. This DDR5 memory
+  measured about 60 GB/s, so there is no spare bandwidth being wasted.
+- Prompt processing runs about 30 tokens/s on an 8B, so an uncached long prompt
+  is expensive. llama-server caches the prompt prefix between turns, so only the
+  new messages are processed.
+- Reply length drives latency more than anything else. At 7 tokens/s, 100 tokens
+  is about 14 seconds of generation. `REPLY_MAX_TOKENS` in `lib/roleplay.ts`
+  caps it; lower it to 60 or 70 for short replies, raise it for longer prose.
 - The model is abliterated, so there is no separate moderation pass adding
   latency. Scene drift is an instruction-following limit.
 
@@ -1977,7 +1983,10 @@ import {
   ROLEPLAY_RULES,
 } from "@/lib/roleplay";
 
-export const DEFAULT_CONTEXT_BUDGET = 6000;
+// Keep this well under the server's `-c` context. A prompt longer than the
+// server context is rejected with HTTP 400 rather than truncated. Lower budgets
+// also keep decode fast, since attention slows as context grows.
+export const DEFAULT_CONTEXT_BUDGET = 3000;
 
 export type PromptCharacter = {
   name: string;
@@ -3004,7 +3013,9 @@ describe("parseRichText", () => {
 
 ````ts
 // path: lib/roleplay.ts
-export const REPLY_MAX_TOKENS = 200;
+// Caps the reply length. Decode runs at about 7 tokens/s on an 8B CPU model, so
+// 100 tokens is roughly 14 seconds of generation. Raise it for longer prose.
+export const REPLY_MAX_TOKENS = 100;
 
 export function buildStopSequences(userName: string): string[] {
   return [`\n${userName}:`, "\nUser:", "<|im_end|>"];
