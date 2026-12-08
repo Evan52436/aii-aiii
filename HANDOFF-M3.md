@@ -62,7 +62,9 @@ LLM_API_KEY=
 LLM_MODEL=koboldcpp
 # Prompt token budget shared by the system prompt and recent history. Keep it
 # below the model server's `-c` value; longer prompts are rejected, not trimmed.
-CONTEXT_BUDGET=3000
+# An 8B CPU model prefills at about 33 tokens/s, so a large budget can exceed
+# the platform's request timeout before the reply even starts.
+CONTEXT_BUDGET=1200
 ````
 
 ### `README.md`
@@ -187,7 +189,7 @@ Environment variable changes require a new deployment.
 | `LLM_BASE_URL` | OpenAI-compatible base URL including `/v1` |
 | `LLM_API_KEY` | The local server's API key |
 | `LLM_MODEL` | Model name sent to `/chat/completions` |
-| `CONTEXT_BUDGET` | Prompt token budget, default `3000`. Must stay below the model server's `-c` |
+| `CONTEXT_BUDGET` | Prompt token budget, default `1200`. Must stay below the model server's `-c` and small enough to prefill inside the request timeout |
 
 The LLM variables are required for chat. If `LLM_BASE_URL` is missing, the chat
 screen still loads but sending a message returns a clear configuration error.
@@ -285,9 +287,19 @@ llama-server \
 - Generation is memory-bandwidth bound. Every token streams the whole weight
   file, so an 8B Q4 (4.92 GB) at 7 tokens/s is about 34 GB/s. This DDR5 memory
   measured about 60 GB/s, so there is no spare bandwidth being wasted.
-- Prompt processing runs about 30 tokens/s on an 8B, so an uncached long prompt
-  is expensive. llama-server caches the prompt prefix between turns, so only the
-  new messages are processed.
+- Prompt processing is the hard limit on an 8B. It runs at about `33` tokens/s,
+  and the chat route has a 55 s LLM timeout inside a 60 s Vercel function. That
+  caps the entire prompt near 1,800 tokens before the reply even starts. A
+  2,000-token prompt measured 62 s of prefill and was killed mid-request. This is
+  why `CONTEXT_BUDGET` defaults to `1200`, and why example dialogue is clipped to
+  about 600 characters.
+- Prefill is only paid once per prompt prefix. llama-server keeps the KV cache
+  between turns and even after a client timeout, so a warm chat only processes
+  the new messages. The slow case is the first message after a server restart,
+  or switching to a chat with a different history.
+- Raising the timeout is not a way out on Vercel: `maxDuration` is 60 s on the
+  current plan. A 4B model prefills at about 70 tokens/s and roughly halves the
+  cold-start cost if you need longer history.
 - Reply length drives latency more than anything else. At 7 tokens/s, 100 tokens
   is about 14 seconds of generation. `REPLY_MAX_TOKENS` in `lib/roleplay.ts`
   caps it; lower it to 60 or 70 for short replies, raise it for longer prose.
@@ -1984,9 +1996,14 @@ import {
 } from "@/lib/roleplay";
 
 // Keep this well under the server's `-c` context. A prompt longer than the
-// server context is rejected with HTTP 400 rather than truncated. Lower budgets
-// also keep decode fast, since attention slows as context grows.
-export const DEFAULT_CONTEXT_BUDGET = 3000;
+// server context is rejected with HTTP 400 rather than truncated.
+//
+// The tighter limit is prefill speed: an 8B model on this CPU processes prompt
+// tokens at about 33 tokens/s, and Vercel kills the route at 60s. That caps the
+// whole prompt near 1,900 tokens even when nothing else is running, so stay far
+// below it. Lower budgets also keep decode fast, since attention slows as
+// context grows.
+export const DEFAULT_CONTEXT_BUDGET = 1200;
 
 export type PromptCharacter = {
   name: string;
@@ -2016,6 +2033,27 @@ function fillPlaceholders(
     .replace(/\{\{user\}\}/gi, () => userName);
 }
 
+// Example dialogue is prepaid on every cold prompt. Long ones cost more prefill
+// time than they buy in voice, so keep them to a couple of exchanges.
+const EXAMPLE_DIALOGUE_MAX_CHARS = 600;
+
+/**
+ * Trims example dialogue at a line or sentence break so the clip never ends
+ * mid-word. Returns the text unchanged when it already fits.
+ */
+function clipExampleDialogue(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= EXAMPLE_DIALOGUE_MAX_CHARS) return trimmed;
+
+  const clipped = trimmed.slice(0, EXAMPLE_DIALOGUE_MAX_CHARS);
+  const lastBreak = Math.max(
+    clipped.lastIndexOf("\n"),
+    clipped.lastIndexOf(". "),
+  );
+
+  return (lastBreak > 0 ? clipped.slice(0, lastBreak + 1) : clipped).trimEnd();
+}
+
 export function buildSystemPrompt({
   character,
   userName,
@@ -2041,7 +2079,7 @@ export function buildSystemPrompt({
   if (character.exampleDialogue.trim()) {
     sections.push(
       `Example dialogue (style reference only, do not continue it):\n${fillPlaceholders(
-        character.exampleDialogue.trim(),
+        clipExampleDialogue(character.exampleDialogue),
         character.name,
         userName,
       )}`,
@@ -2245,7 +2283,7 @@ describe("buildSystemPrompt", () => {
     );
     expect(prompt).toContain("About Ada:\nA cartographer who distrusts maps.");
     expect(prompt).toContain(
-      "Do not change location, skip time, introduce a new subject, or resolve the scene",
+      "Do not change location, skip time, or wrap up unless Ada does.",
     );
   });
 
@@ -2281,6 +2319,24 @@ describe("buildSystemPrompt", () => {
     expect(prompt).not.toContain("Example dialogue:");
     expect(prompt).not.toContain("About Ada:");
     expect(prompt).toContain("Persona:\nDry, patient");
+  });
+
+  it("clips long example dialogue so the cold prompt stays cheap", () => {
+    const longExample = Array.from(
+      { length: 40 },
+      (_, i) => `Mara: "Line ${i}, which is a full sentence of dialogue."`,
+    ).join("\n");
+
+    const prompt = buildSystemPrompt({
+      character: { ...character, exampleDialogue: longExample },
+      userName: "Ada",
+      userPersona: "",
+    });
+
+    expect(prompt).toContain("Example dialogue");
+    expect(prompt).toContain('Line 0,');
+    expect(prompt).not.toContain("Line 39,");
+    expect(prompt.length).toBeLessThan(longExample.length);
   });
 });
 
@@ -3025,25 +3081,22 @@ export function ROLEPLAY_RULES(charName: string, userName: string): string {
   return `You are ${charName}, in a private one-on-one roleplay chat with ${userName}.
 
 Stay in character:
-- Treat the scene as real. Never mention being an AI, a model, or a chatbot. Never add warnings, disclaimers, apologies, or out-of-character notes.
-- Write only ${charName}'s next turn. Never speak, act, think, or decide for ${userName}.
-- Do not write ${userName}'s reply, and do not start a line with a name label.
+- Treat the scene as real. Never mention being an AI or a model, and never add warnings, disclaimers, apologies, or out-of-character notes.
+- Write only ${charName}'s next turn. Never speak, act, think, or decide for ${userName}, and do not start a line with a name label.
 
 Answer the moment:
 - React to the exact thing ${userName} just said or did.
 - If ${userName} asks a direct question, answer it in your first spoken sentence. If it is a yes/no question, begin with "Yes" or "No".
 - Do not dodge with a nervous habit, a comment about an object in the room, or a change of subject to the setting or weather.
-- Do not answer a different question, and do not ask ${userName} to clarify.
-- A guarded character still answers direct questions and reacts to physical actions. Guardedness changes the tone, not whether the question is answered.
-- The scene may be tense, dark, or intimate. Treat it as real within the story. Do not sanitize it, moralize, or steer it somewhere safer.
+- Do not ask ${userName} to clarify.
+- A guarded character still answers direct questions. Guardedness changes the tone, not whether the question is answered.
+- The scene may be tense, dark, or intimate. Treat it as real and do not sanitize it or steer it somewhere safer.
 
 Stay in the scene:
-- Continue the current moment and topic. Do not change location, skip time, introduce a new subject, or resolve the scene unless ${userName} does.
-- End on a concrete action or a line of dialogue that follows from the moment. Do not summarize or wrap up.
+- Continue the current moment and topic. Do not change location, skip time, or wrap up unless ${userName} does.
 
 Style:
-- Write 2 to 4 short sentences. One short paragraph is enough.
-- Put actions and body language in *italics*. Put spoken words in plain text.
+- Write 2 to 3 short sentences. Put actions and body language in *italics*, spoken words in plain text.
 
 Most important: answer the thing ${userName} actually said or did. Do not dodge it.`;
 }
@@ -3267,7 +3320,7 @@ describe("ROLEPLAY_RULES", () => {
       "If Ada asks a direct question, answer it in your first spoken sentence.",
     );
     expect(rules).toContain("Guardedness changes the tone");
-    expect(rules).toContain("Do not sanitize it");
+    expect(rules).toContain("do not sanitize it");
   });
 });
 

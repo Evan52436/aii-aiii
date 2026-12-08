@@ -5,9 +5,14 @@ import {
 } from "@/lib/roleplay";
 
 // Keep this well under the server's `-c` context. A prompt longer than the
-// server context is rejected with HTTP 400 rather than truncated. Lower budgets
-// also keep decode fast, since attention slows as context grows.
-export const DEFAULT_CONTEXT_BUDGET = 3000;
+// server context is rejected with HTTP 400 rather than truncated.
+//
+// The tighter limit is prefill speed: an 8B model on this CPU processes prompt
+// tokens at about 33 tokens/s, and Vercel kills the route at 60s. That caps the
+// whole prompt near 1,900 tokens even when nothing else is running, so stay far
+// below it. Lower budgets also keep decode fast, since attention slows as
+// context grows.
+export const DEFAULT_CONTEXT_BUDGET = 1200;
 
 export type PromptCharacter = {
   name: string;
@@ -37,6 +42,27 @@ function fillPlaceholders(
     .replace(/\{\{user\}\}/gi, () => userName);
 }
 
+// Example dialogue is prepaid on every cold prompt. Long ones cost more prefill
+// time than they buy in voice, so keep them to a couple of exchanges.
+const EXAMPLE_DIALOGUE_MAX_CHARS = 600;
+
+/**
+ * Trims example dialogue at a line or sentence break so the clip never ends
+ * mid-word. Returns the text unchanged when it already fits.
+ */
+function clipExampleDialogue(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= EXAMPLE_DIALOGUE_MAX_CHARS) return trimmed;
+
+  const clipped = trimmed.slice(0, EXAMPLE_DIALOGUE_MAX_CHARS);
+  const lastBreak = Math.max(
+    clipped.lastIndexOf("\n"),
+    clipped.lastIndexOf(". "),
+  );
+
+  return (lastBreak > 0 ? clipped.slice(0, lastBreak + 1) : clipped).trimEnd();
+}
+
 export function buildSystemPrompt({
   character,
   userName,
@@ -62,7 +88,7 @@ export function buildSystemPrompt({
   if (character.exampleDialogue.trim()) {
     sections.push(
       `Example dialogue (style reference only, do not continue it):\n${fillPlaceholders(
-        character.exampleDialogue.trim(),
+        clipExampleDialogue(character.exampleDialogue),
         character.name,
         userName,
       )}`,

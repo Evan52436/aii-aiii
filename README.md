@@ -116,7 +116,7 @@ Environment variable changes require a new deployment.
 | `LLM_BASE_URL` | OpenAI-compatible base URL including `/v1` |
 | `LLM_API_KEY` | The local server's API key |
 | `LLM_MODEL` | Model name sent to `/chat/completions` |
-| `CONTEXT_BUDGET` | Prompt token budget, default `3000`. Must stay below the model server's `-c` |
+| `CONTEXT_BUDGET` | Prompt token budget, default `1200`. Must stay below the model server's `-c` and small enough to prefill inside the request timeout |
 
 The LLM variables are required for chat. If `LLM_BASE_URL` is missing, the chat
 screen still loads but sending a message returns a clear configuration error.
@@ -214,9 +214,19 @@ llama-server \
 - Generation is memory-bandwidth bound. Every token streams the whole weight
   file, so an 8B Q4 (4.92 GB) at 7 tokens/s is about 34 GB/s. This DDR5 memory
   measured about 60 GB/s, so there is no spare bandwidth being wasted.
-- Prompt processing runs about 30 tokens/s on an 8B, so an uncached long prompt
-  is expensive. llama-server caches the prompt prefix between turns, so only the
-  new messages are processed.
+- Prompt processing is the hard limit on an 8B. It runs at about `33` tokens/s,
+  and the chat route has a 55 s LLM timeout inside a 60 s Vercel function. That
+  caps the entire prompt near 1,800 tokens before the reply even starts. A
+  2,000-token prompt measured 62 s of prefill and was killed mid-request. This is
+  why `CONTEXT_BUDGET` defaults to `1200`, and why example dialogue is clipped to
+  about 600 characters.
+- Prefill is only paid once per prompt prefix. llama-server keeps the KV cache
+  between turns and even after a client timeout, so a warm chat only processes
+  the new messages. The slow case is the first message after a server restart,
+  or switching to a chat with a different history.
+- Raising the timeout is not a way out on Vercel: `maxDuration` is 60 s on the
+  current plan. A 4B model prefills at about 70 tokens/s and roughly halves the
+  cold-start cost if you need longer history.
 - Reply length drives latency more than anything else. At 7 tokens/s, 100 tokens
   is about 14 seconds of generation. `REPLY_MAX_TOKENS` in `lib/roleplay.ts`
   caps it; lower it to 60 or 70 for short replies, raise it for longer prose.

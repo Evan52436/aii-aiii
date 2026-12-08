@@ -107,7 +107,7 @@ describe("ROLEPLAY_RULES", () => {
       "If Ada asks a direct question, answer it in your first spoken sentence.",
     );
     expect(rules).toContain("Guardedness changes the tone");
-    expect(rules).toContain("Do not sanitize it");
+    expect(rules).toContain("do not sanitize it");
   });
 });
 

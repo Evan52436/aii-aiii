@@ -36,7 +36,7 @@ describe("buildSystemPrompt", () => {
     );
     expect(prompt).toContain("About Ada:\nA cartographer who distrusts maps.");
     expect(prompt).toContain(
-      "Do not change location, skip time, introduce a new subject, or resolve the scene",
+      "Do not change location, skip time, or wrap up unless Ada does.",
     );
   });
 
@@ -72,6 +72,24 @@ describe("buildSystemPrompt", () => {
     expect(prompt).not.toContain("Example dialogue:");
     expect(prompt).not.toContain("About Ada:");
     expect(prompt).toContain("Persona:\nDry, patient");
+  });
+
+  it("clips long example dialogue so the cold prompt stays cheap", () => {
+    const longExample = Array.from(
+      { length: 40 },
+      (_, i) => `Mara: "Line ${i}, which is a full sentence of dialogue."`,
+    ).join("\n");
+
+    const prompt = buildSystemPrompt({
+      character: { ...character, exampleDialogue: longExample },
+      userName: "Ada",
+      userPersona: "",
+    });
+
+    expect(prompt).toContain("Example dialogue");
+    expect(prompt).toContain('Line 0,');
+    expect(prompt).not.toContain("Line 39,");
+    expect(prompt.length).toBeLessThan(longExample.length);
   });
 });
 
