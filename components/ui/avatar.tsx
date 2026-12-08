@@ -10,6 +10,12 @@ const sizeClasses = {
   lg: "size-24 text-3xl",
 };
 
+const sizePixels = {
+  sm: 40,
+  md: 48,
+  lg: 96,
+};
+
 export function Avatar({
   src,
   name,
@@ -37,6 +43,8 @@ export function Avatar({
         <img
           src={src}
           alt=""
+          width={sizePixels[size]}
+          height={sizePixels[size]}
           loading="lazy"
           referrerPolicy="no-referrer"
           onError={() => setFailed(true)}

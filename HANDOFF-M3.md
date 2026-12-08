@@ -1,6 +1,6 @@
-# Greenroom — Milestone 3 handoff
+# Greenroom - Milestone 3 handoff
 
-Generated from the working tree. Chat core: chat list, chat screen, message persistence, prompt assembly, stop sequences, non-streaming replies, and tests. Profile login, streaming, regenerate/swipes, settings, import/export, and rate limiting remain out of scope.
+Generated from the working tree. Chat core: chat list, fullscreen mobile chat, message persistence, prompt assembly, stop sequences, non-streaming replies, *italic* roleplay rendering, and tests. Profile login, streaming, regenerate/swipes, settings, import/export, and rate limiting remain out of scope.
 
 ## File tree
 
@@ -11,13 +11,17 @@ Generated from the working tree. Chat core: chat list, chat screen, message pers
 - `app/(app)/chats/[id]/page.tsx`
 - `app/(app)/chats/loading.tsx`
 - `app/(app)/chats/[id]/loading.tsx`
+- `app/(app)/layout.tsx`
+- `app/layout.tsx`
 - `app/(app)/settings/page.tsx`
 - `app/api/chats/route.ts`
 - `app/api/chats/[id]/route.ts`
 - `app/api/chats/[id]/messages/route.ts`
+- `components/app-chrome.tsx`
 - `components/chat-view.tsx`
 - `components/nav.tsx`
 - `components/start-chat-button.tsx`
+- `components/ui/avatar.tsx`
 - `lib/auth.ts`
 - `lib/chat-prompt.ts`
 - `lib/chat-prompt.test.ts`
@@ -25,6 +29,8 @@ Generated from the working tree. Chat core: chat list, chat screen, message pers
 - `lib/chats.ts`
 - `lib/chats-data.ts`
 - `lib/llm.ts`
+- `lib/rich-text.ts`
+- `lib/rich-text.test.ts`
 - `lib/roleplay.ts`
 - `lib/roleplay.test.ts`
 - `lib/user-profile.ts`
@@ -91,8 +97,9 @@ rate limiting arrive later.
 - Live persona token estimate (`chars / 4`), greeting length warning, and field
   hints/placeholders
 - `/chats` conversation list with the latest reply and updated date
-- `/chats/[id]` chat screen with saved history, greeting, optimistic send, and a
-  waiting indicator while the model answers
+- `/chats/[id]` fullscreen chat screen with saved history, greeting, optimistic
+  send, a typing indicator while the model answers, and *italic* rendering for
+  roleplay actions
 - Server-side prompt assembly with roleplay rules, character sheet, example
   dialogue, user persona, and a token budget that drops the oldest messages
 - Stop sequences, reply cleanup, and non-streaming OpenAI-compatible chat calls
@@ -351,8 +358,9 @@ app/
   login/                password gate
   globals.css           theme tokens and base styles
 components/
+  app-chrome.tsx        app shell, fullscreen chat mode, mobile chrome
   character-*.tsx       card, browser, form, actions
-  chat-view.tsx         chat history, composer, waiting indicator
+  chat-view.tsx         fullscreen chat history, composer, typing indicator
   start-chat-button.tsx creates a chat from a character page
   ui/                   Button, Input, Textarea, Card, Modal, Toast, Skeleton,
                         Tag, Avatar
@@ -369,6 +377,7 @@ lib/
   chats.ts              chat DTO types
   chats-data.ts         server-only chat and message queries
   llm.ts                server-only OpenAI-compatible chat call
+  rich-text.ts          roleplay *italic* and **bold** tokenizer
   user-profile.ts       display name, persona, and generation defaults
   roleplay.ts           prompt rules, stop sequences, token estimate, trimmer
   db/schema.ts          Drizzle schema
@@ -749,6 +758,71 @@ export default function ChatLoading() {
 }
 ````
 
+### `app/(app)/layout.tsx`
+
+````tsx
+// path: app/(app)/layout.tsx
+import { AppChrome } from "@/components/app-chrome";
+import { ToastProvider } from "@/components/ui/toast";
+import { requireSession } from "@/lib/session";
+
+export default async function AppLayout({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
+  await requireSession();
+
+  return (
+    <ToastProvider>
+      <AppChrome>{children}</AppChrome>
+    </ToastProvider>
+  );
+}
+````
+
+### `app/layout.tsx`
+
+````tsx
+// path: app/layout.tsx
+import type { Metadata, Viewport } from "next";
+
+import "@fontsource-variable/dm-sans";
+import "@fontsource-variable/fraunces";
+import "@fontsource-variable/fraunces/wght-italic.css";
+import "./globals.css";
+
+const themeScript = `(function(){try{var t=localStorage.getItem("greenroom-theme");if(t==="light"){document.documentElement.classList.add("light");document.documentElement.style.colorScheme="light";}}catch(e){}})();`;
+
+export const metadata: Metadata = {
+  title: {
+    default: "Greenroom",
+    template: "%s | Greenroom",
+  },
+  description:
+    "A private greenroom for the characters you write and the conversations you keep.",
+  applicationName: "Greenroom",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  themeColor: "#0a0a0a",
+  interactiveWidget: "resizes-content",
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
+  return (
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
+      <body className="min-h-dvh">{children}</body>
+    </html>
+  );
+}
+````
+
 ### `app/(app)/settings/page.tsx`
 
 ````tsx
@@ -1104,13 +1178,66 @@ export async function POST(request: Request, context: RouteContext) {
 }
 ````
 
+### `components/app-chrome.tsx`
+
+````tsx
+// path: components/app-chrome.tsx
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import type { ReactNode } from "react";
+
+import { DesktopRail, MobileHeader, MobileTabBar } from "@/components/nav";
+import { cn } from "@/lib/utils";
+
+const CHAT_ROOM = /^\/chats\/[^/]+\/?$/;
+
+export function AppChrome({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const fullscreen = CHAT_ROOM.test(pathname);
+
+  return (
+    <div
+      className={cn(
+        "min-h-dvh bg-neutral-950 text-neutral-100",
+        fullscreen && "h-dvh",
+      )}
+    >
+      <Link href="#main" className="skip-link">
+        Skip to content
+      </Link>
+
+      <DesktopRail />
+      {fullscreen ? null : <MobileHeader />}
+
+      <main
+        id="main"
+        className={cn("md:pl-[76px]", fullscreen && "h-full")}
+      >
+        <div
+          className={cn(
+            "mx-auto w-full max-w-6xl px-4 pb-28 pt-7 md:px-10 md:pb-14 md:pt-10",
+            fullscreen && "h-full max-w-none p-0 md:px-0 md:pb-0 md:pt-0",
+          )}
+        >
+          {children}
+        </div>
+      </main>
+
+      {fullscreen ? null : <MobileTabBar />}
+    </div>
+  );
+}
+````
+
 ### `components/chat-view.tsx`
 
 ````tsx
 // path: components/chat-view.tsx
 "use client";
 
-import { Loader2, Send } from "lucide-react";
+import { ChevronLeft, Loader2, Send } from "lucide-react";
 import Link from "next/link";
 import {
   useEffect,
@@ -1122,14 +1249,36 @@ import {
 
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
-import type {
-  ChatCharacterFullDto,
-  ChatMessageDto,
-} from "@/lib/chats";
+import type { ChatCharacterFullDto, ChatMessageDto } from "@/lib/chats";
+import { parseRichText } from "@/lib/rich-text";
 import { cn } from "@/lib/utils";
+
+/** Renders *italic* and **bold** spans without injecting HTML. */
+function RichText({ text }: { text: string }) {
+  return (
+    <>
+      {parseRichText(text).map((token, index) => {
+        if (token.kind === "bold") {
+          return (
+            <strong key={index} className="font-semibold text-neutral-100">
+              {token.value}
+            </strong>
+          );
+        }
+        if (token.kind === "italic") {
+          return (
+            <em key={index} className="italic">
+              {token.value}
+            </em>
+          );
+        }
+        return <span key={index}>{token.value}</span>;
+      })}
+    </>
+  );
+}
 
 export function ChatView({
   chatId,
@@ -1156,6 +1305,15 @@ export function ChatView({
       block: "end",
     });
   }, [messages.length, pending]);
+
+  useEffect(() => {
+    const element = inputRef.current;
+    if (!element) {
+      return;
+    }
+    element.style.height = "auto";
+    element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
+  }, [input]);
 
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1201,7 +1359,7 @@ export function ChatView({
         savedUserMessage,
         savedReply,
       ]);
-      inputRef.current?.focus();
+      window.setTimeout(() => inputRef.current?.focus(), 0);
     } catch (error) {
       setMessages((current) =>
         current.filter((message) => message.id !== optimistic.id),
@@ -1223,44 +1381,44 @@ export function ChatView({
   }
 
   return (
-    <div className="mx-auto flex h-[calc(100dvh-17rem)] min-h-[28rem] max-w-3xl flex-col md:h-[calc(100dvh-8rem)]">
-      <header className="flex flex-wrap items-center justify-between gap-3 pb-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <Avatar
-            src={character.avatar_url}
-            name={character.name}
-            size="sm"
-          />
-          <div className="min-w-0">
-            <h1 className="truncate font-serif text-2xl text-neutral-100">
-              {character.name}
-            </h1>
-            <Link
-              href={`/characters/${character.id}`}
-              className="text-xs text-neutral-400 transition-colors hover:text-neutral-100"
-            >
-              View character
-            </Link>
-          </div>
-        </div>
+    <div className="flex h-dvh flex-col overscroll-none bg-neutral-950">
+      <header className="grid h-16 shrink-0 grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 border-b border-neutral-800 px-2 md:h-[72px] md:px-4">
         <Link
           href="/chats"
-          className="text-sm text-neutral-400 transition-colors hover:text-neutral-100"
+          aria-label="Back to chats"
+          className="grid size-11 place-items-center rounded-full text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-neutral-100"
         >
-          All chats
+          <ChevronLeft className="size-5" aria-hidden="true" />
         </Link>
+
+        <Link
+          href={`/characters/${character.id}`}
+          className="mx-auto flex min-w-0 items-center gap-2.5 rounded-full px-2 py-1 transition-colors hover:bg-neutral-900"
+        >
+          <Avatar src={character.avatar_url} name={character.name} size="sm" />
+          <span className="min-w-0">
+            <span className="block truncate font-serif text-lg leading-tight text-neutral-100 md:text-xl">
+              {character.name}
+            </span>
+            <span className="block truncate text-xs leading-tight text-neutral-400">
+              View character
+            </span>
+          </span>
+        </Link>
+
+        <span aria-hidden="true" />
       </header>
 
-      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div
-          role="log"
-          aria-live="polite"
-          aria-busy={pending}
-          aria-label={`Conversation with ${character.name}`}
-          className="flex-1 space-y-4 overflow-y-auto p-4 md:p-5"
-        >
+      <div
+        role="log"
+        aria-live="polite"
+        aria-busy={pending}
+        aria-label={`Conversation with ${character.name}`}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+      >
+        <div className="mx-auto w-full max-w-3xl space-y-5 px-4 py-5 md:px-6 md:py-8">
           {messages.length === 0 ? (
-            <div className="grid h-full place-items-center px-4 text-center">
+            <div className="grid min-h-[50dvh] place-items-center px-4 text-center">
               <div>
                 <p className="font-serif text-xl text-neutral-100">
                   Start the scene
@@ -1272,99 +1430,124 @@ export function ChatView({
             </div>
           ) : null}
 
-          {messages.map((message) => (
-            <div
-              key={message.id}
-              className={cn(
-                "flex gap-2.5",
-                message.role === "user" ? "justify-end" : "justify-start",
-              )}
-            >
-              {message.role === "assistant" ? (
-                <Avatar
-                  src={character.avatar_url}
-                  name={character.name}
-                  size="sm"
-                  className="mt-1"
-                />
-              ) : null}
+          {messages.map((message) => {
+            const isUser = message.role === "user";
+
+            return (
               <div
+                key={message.id}
                 className={cn(
-                  "max-w-[85%] sm:max-w-[75%]",
-                  message.role === "user" ? "text-right" : "text-left",
+                  "flex gap-2.5",
+                  isUser ? "justify-end" : "justify-start",
                 )}
               >
-                <p className="mb-1 text-xs text-neutral-400">
-                  {message.role === "user" ? "You" : character.name}
-                </p>
+                {isUser ? null : (
+                  <Avatar
+                    src={character.avatar_url}
+                    name={character.name}
+                    size="sm"
+                    className="mt-0.5"
+                  />
+                )}
+
                 <div
                   className={cn(
-                    "whitespace-pre-wrap break-words rounded-2xl px-4 py-2.5 text-sm leading-6",
-                    message.role === "user"
-                      ? "bg-neutral-100 text-neutral-950"
-                      : "bg-neutral-800 text-neutral-100",
+                    "min-w-0",
+                    isUser
+                      ? "max-w-[85%] sm:max-w-[75%]"
+                      : "max-w-[88%] sm:max-w-[78%]",
                   )}
                 >
-                  {message.content}
+                  {isUser ? null : (
+                    <p className="mb-1 text-xs font-medium text-neutral-400">
+                      {character.name}
+                    </p>
+                  )}
+                  <div
+                    className={cn(
+                      "whitespace-pre-wrap break-words text-[15px] leading-7",
+                      isUser
+                        ? "rounded-2xl rounded-br-md bg-neutral-800 px-4 py-2.5 text-neutral-100"
+                        : "text-neutral-200",
+                    )}
+                  >
+                    <RichText text={message.content} />
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
 
           {pending ? (
-            <div
-              role="status"
-              className="flex items-center gap-2.5 text-sm text-neutral-400"
-            >
-              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-              {character.name} is thinking…
+            <div className="flex items-start gap-2.5">
+              <Avatar
+                src={character.avatar_url}
+                name={character.name}
+                size="sm"
+                className="mt-0.5"
+              />
+              <div className="flex h-10 items-center gap-1 rounded-full bg-neutral-800 px-4">
+                <span className="size-1.5 rounded-full bg-neutral-400 motion-safe:animate-pulse" />
+                <span className="size-1.5 rounded-full bg-neutral-400 [animation-delay:150ms] motion-safe:animate-pulse" />
+                <span className="size-1.5 rounded-full bg-neutral-400 [animation-delay:300ms] motion-safe:animate-pulse" />
+                <span className="sr-only">{character.name} is thinking…</span>
+              </div>
             </div>
           ) : null}
 
           <div ref={bottomRef} />
         </div>
+      </div>
 
-        <form
-          onSubmit={sendMessage}
-          className="border-t border-neutral-800 p-3 md:p-4"
-        >
-          <div className="flex items-end gap-2">
+      <form
+        onSubmit={sendMessage}
+        className="shrink-0 border-t border-neutral-800 bg-neutral-950 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 md:px-6 md:pb-5 md:pt-4"
+      >
+        <div className="mx-auto w-full max-w-3xl">
+          <label htmlFor="chat-message" className="sr-only">
+            Message {character.name}
+          </label>
+          <div className="flex items-end gap-2 rounded-[1.75rem] border border-neutral-700 bg-neutral-900 p-1.5 pl-4 transition-colors focus-within:border-neutral-500 focus-within:ring-1 focus-within:ring-neutral-400">
             <Textarea
               ref={inputRef}
+              id="chat-message"
               value={input}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={handleKeyDown}
-              rows={2}
+              rows={1}
               maxLength={4000}
               disabled={pending}
-              aria-label="Message"
               placeholder={`Message ${character.name}…`}
-              className="min-h-[52px] flex-1 resize-none"
+              className="max-h-40 min-h-11 min-w-0 flex-1 resize-none rounded-none border-0 bg-transparent px-0 py-2.5 text-[15px] leading-6 placeholder:text-neutral-400 focus-visible:outline-none disabled:opacity-60"
             />
             <Button
               type="submit"
               disabled={pending || input.trim().length === 0}
-              aria-label="Send message"
-              className="h-[52px] px-4"
+              aria-label={pending ? `Waiting for ${character.name}` : "Send message"}
+              className="size-11 shrink-0 rounded-full p-0"
             >
               {pending ? (
-                <Loader2
-                  className="size-4 animate-spin"
-                  aria-hidden="true"
-                />
+                <Loader2 className="size-5 animate-spin" aria-hidden="true" />
               ) : (
-                <Send className="size-4" aria-hidden="true" />
+                <Send className="size-5" aria-hidden="true" />
               )}
-              <span className="sr-only sm:not-sr-only">
-                {pending ? "Sending" : "Send"}
-              </span>
             </Button>
           </div>
-          <p className="mt-2 text-right text-[11px] text-neutral-500">
-            {input.length} / 4000
-          </p>
-        </form>
-      </Card>
+
+          {input.length > 3600 ? (
+            <p
+              className={cn(
+                "mt-1.5 text-right text-[11px]",
+                input.length >= 4000
+                  ? "text-neutral-300"
+                  : "text-neutral-400",
+              )}
+            >
+              {input.length} / 4000
+            </p>
+          ) : null}
+        </div>
+      </form>
     </div>
   );
 }
@@ -1556,6 +1739,70 @@ export function StartChatButton({ characterId }: { characterId: string }) {
         </>
       )}
     </Button>
+  );
+}
+````
+
+### `components/ui/avatar.tsx`
+
+````tsx
+// path: components/ui/avatar.tsx
+"use client";
+
+import { useState } from "react";
+
+import { cn } from "@/lib/utils";
+
+const sizeClasses = {
+  sm: "size-10 text-base",
+  md: "size-12 text-lg",
+  lg: "size-24 text-3xl",
+};
+
+const sizePixels = {
+  sm: 40,
+  md: 48,
+  lg: 96,
+};
+
+export function Avatar({
+  src,
+  name,
+  size = "md",
+  className,
+}: {
+  src?: string | null;
+  name: string;
+  size?: keyof typeof sizeClasses;
+  className?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  const initial = name.trim().charAt(0).toUpperCase() || "?";
+
+  return (
+    <span
+      className={cn(
+        "grid shrink-0 place-items-center overflow-hidden rounded-full bg-neutral-800 font-serif text-neutral-200",
+        sizeClasses[size],
+        className,
+      )}
+      aria-hidden="true"
+    >
+      {src && !failed ? (
+        <img
+          src={src}
+          alt=""
+          width={sizePixels[size]}
+          height={sizePixels[size]}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="size-full object-cover"
+        />
+      ) : (
+        <span>{initial}</span>
+      )}
+    </span>
   );
 }
 ````
@@ -2460,6 +2707,93 @@ export async function callChatCompletion({
 }
 ````
 
+### `lib/rich-text.ts`
+
+````ts
+// path: lib/rich-text.ts
+export type RichTextToken =
+  | { kind: "text"; value: string }
+  | { kind: "italic"; value: string }
+  | { kind: "bold"; value: string };
+
+/**
+ * Roleplay replies wrap actions in asterisks, e.g. *she looks away*.
+ * Requiring the first and last character to be non-space keeps arithmetic
+ * like 2 * 3 * 4 from being turned into emphasis.
+ */
+const TOKEN_PATTERN =
+  /(\*\*(?:[^\s*](?:[^*]*[^\s*])?)\*\*|\*(?:[^\s*](?:[^*]*[^\s*])?)\*)/g;
+
+export function parseRichText(text: string): RichTextToken[] {
+  return text.split(TOKEN_PATTERN).flatMap((part): RichTextToken[] => {
+    if (!part) {
+      return [];
+    }
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return [{ kind: "bold", value: part.slice(2, -2) }];
+    }
+    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+      return [{ kind: "italic", value: part.slice(1, -1) }];
+    }
+    return [{ kind: "text", value: part }];
+  });
+}
+````
+
+### `lib/rich-text.test.ts`
+
+````ts
+// path: lib/rich-text.test.ts
+import { describe, expect, it } from "vitest";
+
+import { parseRichText } from "./rich-text";
+
+describe("parseRichText", () => {
+  it("turns asterisk-wrapped actions into italic tokens", () => {
+    expect(parseRichText("*runs around*")).toEqual([
+      { kind: "italic", value: "runs around" },
+    ]);
+  });
+
+  it("keeps the text around an action", () => {
+    expect(parseRichText("She smiles. *She looks away.* Then she laughs.")).toEqual([
+      { kind: "text", value: "She smiles. " },
+      { kind: "italic", value: "She looks away." },
+      { kind: "text", value: " Then she laughs." },
+    ]);
+  });
+
+  it("supports several actions in one message", () => {
+    expect(parseRichText("*waves* hello *grins*")).toEqual([
+      { kind: "italic", value: "waves" },
+      { kind: "text", value: " hello " },
+      { kind: "italic", value: "grins" },
+    ]);
+  });
+
+  it("allows actions to span a line break", () => {
+    expect(parseRichText("*she sighs,\nthen looks up*")).toEqual([
+      { kind: "italic", value: "she sighs,\nthen looks up" },
+    ]);
+  });
+
+  it("turns double asterisks into bold tokens", () => {
+    expect(parseRichText("**No.**")).toEqual([
+      { kind: "bold", value: "No." },
+    ]);
+  });
+
+  it("leaves unmatched or spaced asterisks alone", () => {
+    expect(parseRichText("2 * 3 * 4")).toEqual([
+      { kind: "text", value: "2 * 3 * 4" },
+    ]);
+    expect(parseRichText("*not closed")).toEqual([
+      { kind: "text", value: "*not closed" },
+    ]);
+  });
+});
+````
+
 ### `lib/roleplay.ts`
 
 ````ts
@@ -2769,11 +3103,13 @@ grep -ri "gradient" app components
 
 1. Open `/` and `/chats` after login. Both load without a server error.
 2. Open a character and press Chat. The greeting appears and the chat is saved in `/chats`.
-3. Send a message with the model reachable. A waiting indicator appears, then the reply renders.
+3. Send a message with the model reachable. A typing indicator appears, then the reply renders.
 4. Reload the chat. The user message and reply are still there in order.
 5. Send with Enter and add a newline with Shift+Enter. Empty messages cannot be sent.
-6. Point `LLM_BASE_URL` at a wrong port and send. A toast appears and the draft is restored.
-7. Open an unknown chat UUID. The page returns 404.
-8. Delete a character with chats. The conversations disappear from `/chats`.
-9. Resize to 360px. The four-item tab bar fits, tap targets are at least 44px, and there is no horizontal scroll.
-10. Toggle the theme. The neutral palette inverts and the choice persists.
+6. On a phone, the chat fills the screen with no outer card, the app header and tab bar are hidden, and the composer stays above the keyboard and safe area.
+7. Send `*runs around*` and check that "runs around" renders in italics. Unmatched asterisks stay literal.
+8. Point `LLM_BASE_URL` at a wrong port and send. A toast appears and the draft is restored.
+9. Open an unknown chat UUID. The page returns 404.
+10. Delete a character with chats. The conversations disappear from `/chats`.
+11. Resize to 360px. The chat header and composer fit, tap targets are at least 44px, and there is no horizontal scroll.
+12. Toggle the theme. The neutral palette inverts and the choice persists in both the chat and the rest of the shell.

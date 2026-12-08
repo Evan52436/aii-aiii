@@ -27,8 +27,9 @@ rate limiting arrive later.
 - Live persona token estimate (`chars / 4`), greeting length warning, and field
   hints/placeholders
 - `/chats` conversation list with the latest reply and updated date
-- `/chats/[id]` chat screen with saved history, greeting, optimistic send, and a
-  waiting indicator while the model answers
+- `/chats/[id]` fullscreen chat screen with saved history, greeting, optimistic
+  send, a typing indicator while the model answers, and *italic* rendering for
+  roleplay actions
 - Server-side prompt assembly with roleplay rules, character sheet, example
   dialogue, user persona, and a token budget that drops the oldest messages
 - Stop sequences, reply cleanup, and non-streaming OpenAI-compatible chat calls
@@ -287,8 +288,9 @@ app/
   login/                password gate
   globals.css           theme tokens and base styles
 components/
+  app-chrome.tsx        app shell, fullscreen chat mode, mobile chrome
   character-*.tsx       card, browser, form, actions
-  chat-view.tsx         chat history, composer, waiting indicator
+  chat-view.tsx         fullscreen chat history, composer, typing indicator
   start-chat-button.tsx creates a chat from a character page
   ui/                   Button, Input, Textarea, Card, Modal, Toast, Skeleton,
                         Tag, Avatar
@@ -305,6 +307,7 @@ lib/
   chats.ts              chat DTO types
   chats-data.ts         server-only chat and message queries
   llm.ts                server-only OpenAI-compatible chat call
+  rich-text.ts          roleplay *italic* and **bold** tokenizer
   user-profile.ts       display name, persona, and generation defaults
   roleplay.ts           prompt rules, stop sequences, token estimate, trimmer
   db/schema.ts          Drizzle schema

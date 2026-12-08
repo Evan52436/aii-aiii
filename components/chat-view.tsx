@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2, Send } from "lucide-react";
+import { ChevronLeft, Loader2, Send } from "lucide-react";
 import Link from "next/link";
 import {
   useEffect,
@@ -12,14 +12,36 @@ import {
 
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
-import type {
-  ChatCharacterFullDto,
-  ChatMessageDto,
-} from "@/lib/chats";
+import type { ChatCharacterFullDto, ChatMessageDto } from "@/lib/chats";
+import { parseRichText } from "@/lib/rich-text";
 import { cn } from "@/lib/utils";
+
+/** Renders *italic* and **bold** spans without injecting HTML. */
+function RichText({ text }: { text: string }) {
+  return (
+    <>
+      {parseRichText(text).map((token, index) => {
+        if (token.kind === "bold") {
+          return (
+            <strong key={index} className="font-semibold text-neutral-100">
+              {token.value}
+            </strong>
+          );
+        }
+        if (token.kind === "italic") {
+          return (
+            <em key={index} className="italic">
+              {token.value}
+            </em>
+          );
+        }
+        return <span key={index}>{token.value}</span>;
+      })}
+    </>
+  );
+}
 
 export function ChatView({
   chatId,
@@ -46,6 +68,15 @@ export function ChatView({
       block: "end",
     });
   }, [messages.length, pending]);
+
+  useEffect(() => {
+    const element = inputRef.current;
+    if (!element) {
+      return;
+    }
+    element.style.height = "auto";
+    element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
+  }, [input]);
 
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -91,7 +122,7 @@ export function ChatView({
         savedUserMessage,
         savedReply,
       ]);
-      inputRef.current?.focus();
+      window.setTimeout(() => inputRef.current?.focus(), 0);
     } catch (error) {
       setMessages((current) =>
         current.filter((message) => message.id !== optimistic.id),
@@ -113,44 +144,44 @@ export function ChatView({
   }
 
   return (
-    <div className="mx-auto flex h-[calc(100dvh-17rem)] min-h-[28rem] max-w-3xl flex-col md:h-[calc(100dvh-8rem)]">
-      <header className="flex flex-wrap items-center justify-between gap-3 pb-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <Avatar
-            src={character.avatar_url}
-            name={character.name}
-            size="sm"
-          />
-          <div className="min-w-0">
-            <h1 className="truncate font-serif text-2xl text-neutral-100">
-              {character.name}
-            </h1>
-            <Link
-              href={`/characters/${character.id}`}
-              className="text-xs text-neutral-400 transition-colors hover:text-neutral-100"
-            >
-              View character
-            </Link>
-          </div>
-        </div>
+    <div className="flex h-dvh flex-col overscroll-none bg-neutral-950">
+      <header className="grid h-16 shrink-0 grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 border-b border-neutral-800 px-2 md:h-[72px] md:px-4">
         <Link
           href="/chats"
-          className="text-sm text-neutral-400 transition-colors hover:text-neutral-100"
+          aria-label="Back to chats"
+          className="grid size-11 place-items-center rounded-full text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-neutral-100"
         >
-          All chats
+          <ChevronLeft className="size-5" aria-hidden="true" />
         </Link>
+
+        <Link
+          href={`/characters/${character.id}`}
+          className="mx-auto flex min-w-0 items-center gap-2.5 rounded-full px-2 py-1 transition-colors hover:bg-neutral-900"
+        >
+          <Avatar src={character.avatar_url} name={character.name} size="sm" />
+          <span className="min-w-0">
+            <span className="block truncate font-serif text-lg leading-tight text-neutral-100 md:text-xl">
+              {character.name}
+            </span>
+            <span className="block truncate text-xs leading-tight text-neutral-400">
+              View character
+            </span>
+          </span>
+        </Link>
+
+        <span aria-hidden="true" />
       </header>
 
-      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div
-          role="log"
-          aria-live="polite"
-          aria-busy={pending}
-          aria-label={`Conversation with ${character.name}`}
-          className="flex-1 space-y-4 overflow-y-auto p-4 md:p-5"
-        >
+      <div
+        role="log"
+        aria-live="polite"
+        aria-busy={pending}
+        aria-label={`Conversation with ${character.name}`}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+      >
+        <div className="mx-auto w-full max-w-3xl space-y-5 px-4 py-5 md:px-6 md:py-8">
           {messages.length === 0 ? (
-            <div className="grid h-full place-items-center px-4 text-center">
+            <div className="grid min-h-[50dvh] place-items-center px-4 text-center">
               <div>
                 <p className="font-serif text-xl text-neutral-100">
                   Start the scene
@@ -162,99 +193,124 @@ export function ChatView({
             </div>
           ) : null}
 
-          {messages.map((message) => (
-            <div
-              key={message.id}
-              className={cn(
-                "flex gap-2.5",
-                message.role === "user" ? "justify-end" : "justify-start",
-              )}
-            >
-              {message.role === "assistant" ? (
-                <Avatar
-                  src={character.avatar_url}
-                  name={character.name}
-                  size="sm"
-                  className="mt-1"
-                />
-              ) : null}
+          {messages.map((message) => {
+            const isUser = message.role === "user";
+
+            return (
               <div
+                key={message.id}
                 className={cn(
-                  "max-w-[85%] sm:max-w-[75%]",
-                  message.role === "user" ? "text-right" : "text-left",
+                  "flex gap-2.5",
+                  isUser ? "justify-end" : "justify-start",
                 )}
               >
-                <p className="mb-1 text-xs text-neutral-400">
-                  {message.role === "user" ? "You" : character.name}
-                </p>
+                {isUser ? null : (
+                  <Avatar
+                    src={character.avatar_url}
+                    name={character.name}
+                    size="sm"
+                    className="mt-0.5"
+                  />
+                )}
+
                 <div
                   className={cn(
-                    "whitespace-pre-wrap break-words rounded-2xl px-4 py-2.5 text-sm leading-6",
-                    message.role === "user"
-                      ? "bg-neutral-100 text-neutral-950"
-                      : "bg-neutral-800 text-neutral-100",
+                    "min-w-0",
+                    isUser
+                      ? "max-w-[85%] sm:max-w-[75%]"
+                      : "max-w-[88%] sm:max-w-[78%]",
                   )}
                 >
-                  {message.content}
+                  {isUser ? null : (
+                    <p className="mb-1 text-xs font-medium text-neutral-400">
+                      {character.name}
+                    </p>
+                  )}
+                  <div
+                    className={cn(
+                      "whitespace-pre-wrap break-words text-[15px] leading-7",
+                      isUser
+                        ? "rounded-2xl rounded-br-md bg-neutral-800 px-4 py-2.5 text-neutral-100"
+                        : "text-neutral-200",
+                    )}
+                  >
+                    <RichText text={message.content} />
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
 
           {pending ? (
-            <div
-              role="status"
-              className="flex items-center gap-2.5 text-sm text-neutral-400"
-            >
-              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-              {character.name} is thinking…
+            <div className="flex items-start gap-2.5">
+              <Avatar
+                src={character.avatar_url}
+                name={character.name}
+                size="sm"
+                className="mt-0.5"
+              />
+              <div className="flex h-10 items-center gap-1 rounded-full bg-neutral-800 px-4">
+                <span className="size-1.5 rounded-full bg-neutral-400 motion-safe:animate-pulse" />
+                <span className="size-1.5 rounded-full bg-neutral-400 [animation-delay:150ms] motion-safe:animate-pulse" />
+                <span className="size-1.5 rounded-full bg-neutral-400 [animation-delay:300ms] motion-safe:animate-pulse" />
+                <span className="sr-only">{character.name} is thinking…</span>
+              </div>
             </div>
           ) : null}
 
           <div ref={bottomRef} />
         </div>
+      </div>
 
-        <form
-          onSubmit={sendMessage}
-          className="border-t border-neutral-800 p-3 md:p-4"
-        >
-          <div className="flex items-end gap-2">
+      <form
+        onSubmit={sendMessage}
+        className="shrink-0 border-t border-neutral-800 bg-neutral-950 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 md:px-6 md:pb-5 md:pt-4"
+      >
+        <div className="mx-auto w-full max-w-3xl">
+          <label htmlFor="chat-message" className="sr-only">
+            Message {character.name}
+          </label>
+          <div className="flex items-end gap-2 rounded-[1.75rem] border border-neutral-700 bg-neutral-900 p-1.5 pl-4 transition-colors focus-within:border-neutral-500 focus-within:ring-1 focus-within:ring-neutral-400">
             <Textarea
               ref={inputRef}
+              id="chat-message"
               value={input}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={handleKeyDown}
-              rows={2}
+              rows={1}
               maxLength={4000}
               disabled={pending}
-              aria-label="Message"
               placeholder={`Message ${character.name}…`}
-              className="min-h-[52px] flex-1 resize-none"
+              className="max-h-40 min-h-11 min-w-0 flex-1 resize-none rounded-none border-0 bg-transparent px-0 py-2.5 text-[15px] leading-6 placeholder:text-neutral-400 focus-visible:outline-none disabled:opacity-60"
             />
             <Button
               type="submit"
               disabled={pending || input.trim().length === 0}
-              aria-label="Send message"
-              className="h-[52px] px-4"
+              aria-label={pending ? `Waiting for ${character.name}` : "Send message"}
+              className="size-11 shrink-0 rounded-full p-0"
             >
               {pending ? (
-                <Loader2
-                  className="size-4 animate-spin"
-                  aria-hidden="true"
-                />
+                <Loader2 className="size-5 animate-spin" aria-hidden="true" />
               ) : (
-                <Send className="size-4" aria-hidden="true" />
+                <Send className="size-5" aria-hidden="true" />
               )}
-              <span className="sr-only sm:not-sr-only">
-                {pending ? "Sending" : "Send"}
-              </span>
             </Button>
           </div>
-          <p className="mt-2 text-right text-[11px] text-neutral-500">
-            {input.length} / 4000
-          </p>
-        </form>
-      </Card>
+
+          {input.length > 3600 ? (
+            <p
+              className={cn(
+                "mt-1.5 text-right text-[11px]",
+                input.length >= 4000
+                  ? "text-neutral-300"
+                  : "text-neutral-400",
+              )}
+            >
+              {input.length} / 4000
+            </p>
+          ) : null}
+        </div>
+      </form>
     </div>
   );
 }
