@@ -238,6 +238,7 @@ llama-server \
   -fa on \
   -np 1 \
   -nr \
+  --cache-reuse 256 \
   --no-webui
 ```
 
@@ -250,10 +251,15 @@ llama-server \
   the server to 8.7 GiB, the kernel evicted the mmap'd weights, and decode fell
   from ~7 to ~2.5 tokens/s. Without it the server sits at about 5.4 GiB.
 - `-fa on` works on this build and is slightly faster than off at 2k context.
+- `--cache-reuse 256` matters more than any sampler. The app drops the oldest
+  messages when the history reaches `CONTEXT_BUDGET`, so the prompt starts with
+  a different message every turn and a plain prefix cache misses. This flag
+  reuses the shared suffix by shifting the KV cache. Measured on the same turn:
+  re-prefilled tokens `428 → 131`, wall time `21.7 → 15.0 s`.
 - `-t 8` suits the 6 P-cores plus 4 E-cores. 6 to 16 threads stayed within 5% on
   a 4B model, so thread count is not a big lever here.
 - Measured decode speed on the upstream build: 4B Q4 `15.5` tokens/s, 7B Q6
-  `7.7` tokens/s, 8B Q4 about `7` to `8` tokens/s.
+  `7.7` tokens/s, 8B Q4 about `9` to `11` tokens/s at full clock.
 - **Check the power profile before blaming the model.** On this laptop `tuned`
   was set to `laptop-battery-powersave`, which reported `platform_profile:
   low-power`, `no_turbo: 1`, and pinned every core at 1.0 GHz under load. That
@@ -261,14 +267,14 @@ llama-server \
   `sudo tuned-adm profile throughput-performance` (or `balanced`) while
   generating, and confirm with `cat /sys/firmware/acpi/platform_profile`.
 - Generation is memory-bandwidth bound. Every token streams the whole weight
-  file, so an 8B Q4 (4.92 GB) at 7 tokens/s is about 34 GB/s. This DDR5 memory
+  file, so an 8B Q4 (4.92 GB) at 9 tokens/s is about 44 GB/s. This DDR5 memory
   measured about 60 GB/s, so there is no spare bandwidth being wasted.
-- Prompt processing is the hard limit on an 8B. It runs at about `33` tokens/s,
-  and the chat route has a 55 s LLM timeout inside a 60 s Vercel function. That
-  caps the entire prompt near 1,800 tokens before the reply even starts. A
-  2,000-token prompt measured 62 s of prefill and was killed mid-request. This is
-  why `CONTEXT_BUDGET` defaults to `1200`, and why example dialogue is clipped to
-  about 600 characters.
+- Prompt processing is the hard limit on an 8B. It runs at about `40` to `50`
+  tokens/s, and the chat route has a 55 s LLM timeout inside a 60 s Vercel
+  function. That caps the entire prompt near 1,800 tokens before the reply even
+  starts. A 2,000-token prompt measured 62 s of prefill and was killed
+  mid-request. This is why `CONTEXT_BUDGET` defaults to `1200`, and why example
+  dialogue is clipped to about 600 characters.
 - Prefill is only paid once per prompt prefix. llama-server keeps the KV cache
   between turns and even after a client timeout, so a warm chat only processes
   the new messages. The slow case is the first message after a server restart,
@@ -276,9 +282,12 @@ llama-server \
 - Raising the timeout is not a way out on Vercel: `maxDuration` is 60 s on the
   current plan. A 4B model prefills at about 70 tokens/s and roughly halves the
   cold-start cost if you need longer history.
-- Reply length drives latency more than anything else. At 7 tokens/s, 100 tokens
-  is about 14 seconds of generation. `REPLY_MAX_TOKENS` in `lib/roleplay.ts`
-  caps it; lower it to 60 or 70 for short replies, raise it for longer prose.
+- Reply length drives latency more than anything else. At 9 tokens/s, 100 tokens
+  is about 11 seconds of generation, and an 8B on this CPU will not go below
+  that. `REPLY_MAX_TOKENS` in `lib/roleplay.ts` caps it; 60 to 70 lands near
+  8 seconds. Measured warm turn at 100 tokens: about 15 seconds wall, of which
+  11 is decode and the rest is prefill. A 4B model at 15 tokens/s does the same
+  reply in about 8 seconds.
 - The model is abliterated, so there is no separate moderation pass adding
   latency. Scene drift is an instruction-following limit.
 
