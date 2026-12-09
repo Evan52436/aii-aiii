@@ -40,6 +40,7 @@ Generated from the working tree. Chat core: chat list, fullscreen mobile chat, m
 - `lib/settings-schema.test.ts`
 - `lib/user-profile.ts`
 - `scripts/overnight.sh`
+- `scripts/point-model.sh`
 - `vitest.config.mts`
 
 No database migration was added in M3. The `chats`, `messages`, and `user_settings` tables already exist in `drizzle/0000_cuddly_killer_shrike.sql`; `users` is in `drizzle/0001_happy_lockheed.sql`.
@@ -389,16 +390,28 @@ llama-server \
 A Google AI Pro plan includes 200 Colab compute units a month and access to the
 premium accelerators that the app spawns. `colab/greenroom-gpu.ipynb` downloads
 the prebuilt CUDA build of llama.cpp and the same Q4_K_M weights, starts the
-server on the GPU, and opens a temporary `trycloudflare.com` tunnel. The last
-cell prints the two lines to paste into `.env.local`:
+server on the GPU, and opens a temporary `trycloudflare.com` tunnel.
 
-```text
-LLM_BASE_URL=https://<random>.trycloudflare.com/v1
-LLM_API_KEY=Iroha!!
-```
+Steps:
 
-Then restart the app. The app already retries a dropped connection and the
-`--api-key` keeps the public tunnel from being used by anyone else.
+1. In Colab, **File → Upload notebook** and pick `colab/greenroom-gpu.ipynb`
+   (or open it from GitHub if the repo is public).
+2. **Runtime → Change runtime type → L4 GPU** (T4 if L4 is unavailable).
+3. Run the four code cells in order. The first two download about 5.7 GB.
+4. The last cell prints `LLM_BASE_URL=https://<random>.trycloudflare.com/v1`.
+5. On the laptop, from the repo, point the app at it:
+
+   ```bash
+   scripts/point-model.sh https://<random>.trycloudflare.com
+   ```
+
+   The script writes `LLM_BASE_URL` to `.env.local`, checks `/models`, and
+   restarts the app on port 4173.
+6. `scripts/point-model.sh local` switches back to the local server.
+
+The notebook's `KEY` must match `LLM_API_KEY` in `.env.local`. The app already
+retries a dropped connection and the `--api-key` keeps the public tunnel from
+being used by anyone else.
 
 Pick hardware by compute-unit cost, not by raw speed:
 
@@ -430,8 +443,14 @@ GPU pod or the homelab.
 
 This machine runs Hyprland with `hypridle`, which locks at 5 minutes, turns the
 panel off at 10, and **suspends at 15 minutes of no input**. Overnight that kills
-the app and any model tab. `scripts/overnight.sh` fixes it without sudo and
-without editing your dotfiles:
+the app and any model tab.
+
+**Use the caffeine (always-active) toggle in the Hyprland bar.** It blocks lock,
+DPMS, and suspend in one click, and you already have a monitor toggle for the
+screen. That is the simplest path and needs nothing from this repo.
+
+`scripts/overnight.sh` is the terminal equivalent, for when you want it before
+the bar is up or scripted into a routine:
 
 ```bash
 scripts/overnight.sh start    # before bed
@@ -439,21 +458,13 @@ scripts/overnight.sh status
 scripts/overnight.sh stop     # in the morning
 ```
 
-`start` does two things:
+`start` holds a `systemd-inhibit --what=sleep:handle-lid-switch` lock and runs a
+temporary hypridle config with the suspend listener removed; lock and DPMS still
+happen. `stop` restores `~/.config/demonshot/hypridle.conf` and releases the
+lock. Keep it plugged in with the lid closed.
 
-- Holds a `systemd-inhibit --what=sleep:handle-lid-switch` lock, so closing the
-  lid or any suspend request is blocked while it runs.
-- Writes a temporary hypridle config with the `systemctl suspend` listener
-  removed and runs hypridle with it. Locking at 5 minutes and DPMS off at 10
-  still happen, so the screen still blanks; input wakes it. `stop` restores the
-  normal config (`~/.config/demonshot/hypridle.conf`) and releases the lock.
-
-Keep it plugged in: with the lid closed and the lock held, the battery would be
-the only thing keeping it alive. The script does not start the app or the model
-server; start those first (or the Colab notebook), then run `start`.
-
-If you only need speed and no overnight access, skip all of this. The inhibit
-is for the case where you want to send a message from another device at 3 a.m.
+Neither option starts the app or the model server. Start those first (or the
+Colab notebook), then enable caffeine.
 
 ## Auth and user identity
 
@@ -623,6 +634,7 @@ colab/
   greenroom-gpu.ipynb   runs the model on a Colab GPU behind a tunnel
 scripts/
   overnight.sh          blocks suspend/lid-suspend for an overnight session
+  point-model.sh        rewrites LLM_BASE_URL and restarts the app
 drizzle/                committed SQL migrations and journal
 middleware.ts           redirects unauthenticated requests
 ```
@@ -4334,4 +4346,69 @@ case "${1:-start}" in
     exit 2
     ;;
 esac
+````
+
+### `scripts/point-model.sh`
+
+````bash
+// path: scripts/point-model.sh
+#!/usr/bin/env bash
+# Point the app at a model endpoint and restart it.
+#
+#   scripts/point-model.sh local
+#   scripts/point-model.sh https://xxxx.trycloudflare.com
+#
+# The Colab notebook prints a `LLM_BASE_URL=https://.../v1` line; you can pass
+# either the full line's URL or just the host. It is written to .env.local.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+env_file=".env.local"
+port="${PORT:-4173}"
+target="${1:-}"
+
+if [[ -z "$target" ]]; then
+  echo "usage: $0 local | https://host[:port]" >&2
+  exit 2
+fi
+
+if [[ "$target" == "local" ]]; then
+  url="http://127.0.0.1:5001/v1"
+else
+  [[ "$target" == */v1 ]] || target="${target%/}/v1"
+  url="$target"
+fi
+
+if [[ ! -f "$env_file" ]]; then
+  echo "$env_file not found; run this from the project" >&2
+  exit 1
+fi
+
+if grep -q '^LLM_BASE_URL=' "$env_file"; then
+  tmp="$(mktemp)"
+  sed "s|^LLM_BASE_URL=.*|LLM_BASE_URL=$url|" "$env_file" > "$tmp"
+  mv "$tmp" "$env_file"
+else
+  printf '\nLLM_BASE_URL=%s\n' "$url" >> "$env_file"
+fi
+
+key="$(grep '^LLM_API_KEY=' "$env_file" | cut -d= -f2- || true)"
+if curl -fsS -m 8 -H "authorization: Bearer $key" "${url}/models" >/dev/null 2>&1; then
+  echo "endpoint reachable: $url"
+else
+  echo "warning: $url did not answer /models; the app will retry, so fix the URL if it stays down" >&2
+fi
+
+pid="$(pgrep -f 'next-server' | head -1 || true)"
+if [[ -n "$pid" ]]; then
+  kill "$pid" 2>/dev/null || true
+  sleep 2
+fi
+
+PORT="$port" setsid nohup bun run start >"/tmp/opencode/app-$port.log" 2>&1 </dev/null &
+sleep 4
+
+echo "app restarted on http://127.0.0.1:$port"
+echo "LLM_BASE_URL=$url"
 ````
