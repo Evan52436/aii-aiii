@@ -356,6 +356,28 @@ Three limits matter even for interactive testing:
 - **Free-tier or exhausted-balance accounts** fall back to the stricter rules,
   where bypassing the notebook UI is itself a termination reason.
 
+## Starting everything in one command
+
+`scripts/start-ai.sh` brings the stack up in order and is safe to run twice:
+
+```bash
+scripts/start-ai.sh
+MODEL=/path/to/stheno.gguf scripts/start-ai.sh
+```
+
+1. **Tunnel.** Checks the `cloudflared` container, restarts it if the public
+   hostname answers HTTP 530 (connector down). A 502 is treated as healthy: the
+   tunnel is registered and only the origin is still missing.
+2. **CPU.** Switches `tuned` to `throughput-performance` and the cpufreq
+   governor to `performance` if either slipped. Needs sudo only when it changes
+   something, and warns if the laptop is on battery.
+3. **Model.** Starts `~/.local/llama-cpp/start-server.sh` unless something is
+   already answering on `:5001`, waits for `/v1/models`, then fetches the
+   public URL to prove the whole path works.
+
+`PORT`, `HOST`, `CTX`, `THREADS`, `MODEL`, `PUBLIC_URL` and `MODEL_LOG` are
+environment overrides; the defaults match the local CPU setup.
+
 ## Keeping the laptop awake overnight
 
 This machine runs Hyprland with `hypridle`, which locks at 5 minutes, turns the
@@ -550,6 +572,7 @@ lib/
 colab/
   greenroom-gpu.ipynb   runs the model on a Colab GPU behind a tunnel
 scripts/
+  start-ai.sh           checks the tunnel, pins CPU performance, starts the model
   overnight.sh          blocks suspend/lid-suspend for an overnight session
   point-model.sh        rewrites LLM_BASE_URL and restarts the app
 drizzle/                committed SQL migrations and journal
