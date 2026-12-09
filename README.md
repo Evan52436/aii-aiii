@@ -301,30 +301,40 @@ llama-server \
 ## Running the model on a Colab GPU
 
 A Google AI Pro plan includes 200 Colab compute units a month and access to the
-premium accelerators that the app spawns. `colab/greenroom-gpu.ipynb` downloads
-the prebuilt CUDA build of llama.cpp and the same Q4_K_M weights, starts the
-server on the GPU, and opens a temporary `trycloudflare.com` tunnel.
+premium accelerators. `colab/greenroom-gpu.ipynb` downloads the prebuilt CUDA
+build of llama.cpp and the same Q4_K_M weights and starts the server on the GPU.
 
-Steps:
+**Read the rules before pointing the app at it.** Colab's FAQ lists *"file
+hosting, media serving, or other web service offerings not related to
+interactive compute with Colab"* as disallowed on **all** managed runtimes. A
+paid balance only removes the separate free-tier list (SSH and remote desktops,
+bypassing the notebook UI, chess, distributed workers); it does **not** waive
+the web-service rule. Serving the model to the app through a tunnel is a web
+service offered outside interactive notebook compute, so it is not sanctioned
+and the runtime can be terminated. Use the notebook to measure speed by calling
+`ask()` from a cell.
 
-1. In Colab, **File → Upload notebook** and pick `colab/greenroom-gpu.ipynb`
-   (or open it from GitHub if the repo is public).
+For a real endpoint, use a rented GPU pod (RunPod, Vast), Colab Enterprise or a
+GCP Marketplace VM, or the local CPU server.
+
+### Interactive test (allowed)
+
+1. Upload `colab/greenroom-gpu.ipynb` in Colab, or open it from GitHub if the
+   repo is public.
 2. **Runtime → Change runtime type → L4 GPU** (T4 if L4 is unavailable).
-3. Run the four code cells in order. The first two download about 5.7 GB.
-4. The last cell prints `LLM_BASE_URL=https://<random>.trycloudflare.com/v1`.
-5. On the laptop, from the repo, point the app at it:
+3. Run the cells in order. The last one starts the server, waits for it, and
+   times one reply.
+4. Call `ask("...")` in a new cell to try other lines.
 
-   ```bash
-   scripts/point-model.sh https://<random>.trycloudflare.com
-   ```
+### Pointing the app at a real endpoint
 
-   The script writes `LLM_BASE_URL` to `.env.local`, checks `/models`, and
-   restarts the app on port 4173.
-6. `scripts/point-model.sh local` switches back to the local server.
+`scripts/point-model.sh` rewrites `LLM_BASE_URL` and restarts the app. It works
+for a rented pod, a LAN host, or the local server:
 
-The notebook's `KEY` must match `LLM_API_KEY` in `.env.local`. The app already
-retries a dropped connection and the `--api-key` keeps the public tunnel from
-being used by anyone else.
+```bash
+scripts/point-model.sh https://your-pod-host/v1
+scripts/point-model.sh local
+```
 
 Pick hardware by compute-unit cost, not by raw speed:
 
@@ -334,23 +344,17 @@ Pick hardware by compute-unit cost, not by raw speed:
 | L4 24 GB | ~1.9 | ~103 | ~40-60 tok/s |
 | A100 40 GB | ~5.4 | ~37 | ~150 tok/s |
 
-An L4 is the best fit for an 8B. A 100-token reply is about 2 seconds even on an
-A100, so the bottleneck becomes the network round trip, not the model.
+An L4 is the best fit for an 8B. A 100-token reply is about 2 seconds on an A100,
+so the bottleneck becomes the network round trip.
 
-Three limits matter:
+Three limits matter even for interactive testing:
 
 - **Google AI Pro has no background execution.** The runtime is deleted when you
-  close the tab or stop interacting. The notebook's final cell loops forever so
-  the session is not considered idle; keep the tab open while you chat and stop
-  the session when you are done.
-- **Units burn while the VM is assigned**, idle or not. Leaving an L4 allocated
-  24/7 uses about 46 units a day, so a 200-unit balance lasts about four days.
-  Start it when you want to chat, not at boot.
-- **The tunnel URL changes every session.** Update `LLM_BASE_URL` and restart.
-
-This is not a replacement for an always-on host. It is the cheapest way to get
-GPU-speed replies without owning a GPU; for a permanent endpoint use a rented
-GPU pod or the homelab.
+  close the tab or stop interacting.
+- **Units burn while the VM is assigned**, idle or not. A 200-unit balance is
+  roughly 103 hours of an L4.
+- **Free-tier or exhausted-balance accounts** fall back to the stricter rules,
+  where bypassing the notebook UI is itself a termination reason.
 
 ## Keeping the laptop awake overnight
 

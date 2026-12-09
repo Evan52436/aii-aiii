@@ -4,8 +4,8 @@
 #   scripts/point-model.sh local
 #   scripts/point-model.sh https://xxxx.trycloudflare.com
 #
-# The Colab notebook prints a `LLM_BASE_URL=https://.../v1` line; you can pass
-# either the full line's URL or just the host. It is written to .env.local.
+# Pass a rented pod, a LAN host, or a tunnel URL; either the full URL or just
+# the host. The value is written to .env.local as LLM_BASE_URL.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

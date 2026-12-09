@@ -388,30 +388,40 @@ llama-server \
 ## Running the model on a Colab GPU
 
 A Google AI Pro plan includes 200 Colab compute units a month and access to the
-premium accelerators that the app spawns. `colab/greenroom-gpu.ipynb` downloads
-the prebuilt CUDA build of llama.cpp and the same Q4_K_M weights, starts the
-server on the GPU, and opens a temporary `trycloudflare.com` tunnel.
+premium accelerators. `colab/greenroom-gpu.ipynb` downloads the prebuilt CUDA
+build of llama.cpp and the same Q4_K_M weights and starts the server on the GPU.
 
-Steps:
+**Read the rules before pointing the app at it.** Colab's FAQ lists *"file
+hosting, media serving, or other web service offerings not related to
+interactive compute with Colab"* as disallowed on **all** managed runtimes. A
+paid balance only removes the separate free-tier list (SSH and remote desktops,
+bypassing the notebook UI, chess, distributed workers); it does **not** waive
+the web-service rule. Serving the model to the app through a tunnel is a web
+service offered outside interactive notebook compute, so it is not sanctioned
+and the runtime can be terminated. Use the notebook to measure speed by calling
+`ask()` from a cell.
 
-1. In Colab, **File → Upload notebook** and pick `colab/greenroom-gpu.ipynb`
-   (or open it from GitHub if the repo is public).
+For a real endpoint, use a rented GPU pod (RunPod, Vast), Colab Enterprise or a
+GCP Marketplace VM, or the local CPU server.
+
+### Interactive test (allowed)
+
+1. Upload `colab/greenroom-gpu.ipynb` in Colab, or open it from GitHub if the
+   repo is public.
 2. **Runtime → Change runtime type → L4 GPU** (T4 if L4 is unavailable).
-3. Run the four code cells in order. The first two download about 5.7 GB.
-4. The last cell prints `LLM_BASE_URL=https://<random>.trycloudflare.com/v1`.
-5. On the laptop, from the repo, point the app at it:
+3. Run the cells in order. The last one starts the server, waits for it, and
+   times one reply.
+4. Call `ask("...")` in a new cell to try other lines.
 
-   ```bash
-   scripts/point-model.sh https://<random>.trycloudflare.com
-   ```
+### Pointing the app at a real endpoint
 
-   The script writes `LLM_BASE_URL` to `.env.local`, checks `/models`, and
-   restarts the app on port 4173.
-6. `scripts/point-model.sh local` switches back to the local server.
+`scripts/point-model.sh` rewrites `LLM_BASE_URL` and restarts the app. It works
+for a rented pod, a LAN host, or the local server:
 
-The notebook's `KEY` must match `LLM_API_KEY` in `.env.local`. The app already
-retries a dropped connection and the `--api-key` keeps the public tunnel from
-being used by anyone else.
+```bash
+scripts/point-model.sh https://your-pod-host/v1
+scripts/point-model.sh local
+```
 
 Pick hardware by compute-unit cost, not by raw speed:
 
@@ -421,23 +431,17 @@ Pick hardware by compute-unit cost, not by raw speed:
 | L4 24 GB | ~1.9 | ~103 | ~40-60 tok/s |
 | A100 40 GB | ~5.4 | ~37 | ~150 tok/s |
 
-An L4 is the best fit for an 8B. A 100-token reply is about 2 seconds even on an
-A100, so the bottleneck becomes the network round trip, not the model.
+An L4 is the best fit for an 8B. A 100-token reply is about 2 seconds on an A100,
+so the bottleneck becomes the network round trip.
 
-Three limits matter:
+Three limits matter even for interactive testing:
 
 - **Google AI Pro has no background execution.** The runtime is deleted when you
-  close the tab or stop interacting. The notebook's final cell loops forever so
-  the session is not considered idle; keep the tab open while you chat and stop
-  the session when you are done.
-- **Units burn while the VM is assigned**, idle or not. Leaving an L4 allocated
-  24/7 uses about 46 units a day, so a 200-unit balance lasts about four days.
-  Start it when you want to chat, not at boot.
-- **The tunnel URL changes every session.** Update `LLM_BASE_URL` and restart.
-
-This is not a replacement for an always-on host. It is the cheapest way to get
-GPU-speed replies without owning a GPU; for a permanent endpoint use a rented
-GPU pod or the homelab.
+  close the tab or stop interacting.
+- **Units burn while the VM is assigned**, idle or not. A 200-unit balance is
+  roughly 103 hours of an L4.
+- **Free-tier or exhausted-balance accounts** fall back to the stricter rules,
+  where bypassing the notebook UI is itself a termination reason.
 
 ## Keeping the laptop awake overnight
 
@@ -4058,15 +4062,25 @@ describe("userSettingsInputSchema", () => {
       "cell_type": "markdown",
       "metadata": {},
       "source": [
-        "# Greenroom on a Colab GPU\n",
+        "# Greenroom GPU test on Colab\n",
         "\n",
-        "Runs the same `Llama-3.1-8B-Stheno-v3.4-Q4_K_M` model on a Colab GPU and\n",
-        "exposes it through a temporary `trycloudflare.com` tunnel. Point\n",
-        "`LLM_BASE_URL` in the app's `.env.local` at the printed URL and restart the\n",
-        "app.\n",
+        "Runs the same `Llama-3.1-8B-Stheno-v3.4-Q4_K_M` model on a Colab GPU.\n",
         "\n",
-        "**Pick the GPU under `Runtime > Change runtime type`.** On a Google AI Pro\n",
-        "plan the 200 monthly compute units buy roughly:\n",
+        "**Read this before using it with the app.** Colab's FAQ lists *\"file hosting,\n",
+        "media serving, or other web service offerings not related to interactive\n",
+        "compute with Colab\"* as disallowed on **all** managed runtimes. A paid Google\n",
+        "AI Pro balance only removes the separate free-tier list (SSH, bypassing the\n",
+        "notebook UI, chess, distributed workers); it does **not** waive the web-service\n",
+        "rule. Serving this server to the Greenroom app through a tunnel is a web\n",
+        "service offered outside interactive notebook compute, so it is not a sanctioned\n",
+        "use and the runtime can be terminated. Calling `ask()` from a notebook cell is\n",
+        "the intended use of this notebook.\n",
+        "\n",
+        "For a real app endpoint use a rented GPU pod (RunPod, Vast), a Colab Enterprise\n",
+        "or GCP Marketplace VM, or the local CPU server.\n",
+        "\n",
+        "**Pick the GPU** under `Runtime > Change runtime type`. On Google AI Pro the\n",
+        "200 monthly compute units buy roughly:\n",
         "\n",
         "| GPU | Units/hour | Hours/month | 8B Q4 speed |\n",
         "| --- | ---: | ---: | ---: |\n",
@@ -4074,14 +4088,8 @@ describe("userSettingsInputSchema", () => {
         "| L4 24 GB | ~1.9 | ~103 | ~40-60 tok/s |\n",
         "| A100 40 GB | ~5.4 | ~37 | ~150 tok/s |\n",
         "\n",
-        "L4 is the sweet spot for an 8B. A100 is worth it only if you also want a\n",
-        "larger model. Units burn while the VM is assigned, even when idle, and\n",
-        "**Google AI Pro does not include background execution**: the runtime is\n",
-        "deleted once you stop interacting or close the tab. Keep the tab open while\n",
-        "you chat, and stop the session when you are done.\n",
-        "\n",
-        "Run the cells in order. The last cell keeps running on purpose so Colab does\n",
-        "not treat the runtime as idle."
+        "L4 is the sweet spot for an 8B. Units burn while the VM is assigned, even when\n",
+        "idle. Run the cells in order."
       ]
     },
     {
@@ -4122,7 +4130,9 @@ describe("userSettingsInputSchema", () => {
       "metadata": {},
       "outputs": [],
       "source": [
-        "# cloudflared gives an HTTPS URL without opening an inbound port.\n",
+        "# OPTIONAL: expose the server through a tunnel.\n",
+        "# This is the part Colab's all-runtime web-service rule does not sanction.\n",
+        "# It is here only if you accept the risk; the notebook works without it.\n",
         "!wget -q -O /content/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64\n",
         "!chmod +x /content/cloudflared"
       ]
@@ -4133,9 +4143,8 @@ describe("userSettingsInputSchema", () => {
       "metadata": {},
       "outputs": [],
       "source": [
-        "# Start the server and the tunnel, print the .env lines, then keep the cell\n",
-        "# running so Colab does not idle out the runtime.\n",
-        "import os, pathlib, re, subprocess, time\n",
+        "# Start the server, wait for it, and time one reply.\n",
+        "import json, os, pathlib, subprocess, time, urllib.request\n",
         "\n",
         "KEY = \"Iroha!!\"\n",
         "MODEL = \"/content/model/Llama-3.1-8B-Stheno-v3.4-Q4_K_M.gguf\"\n",
@@ -4159,37 +4168,40 @@ describe("userSettingsInputSchema", () => {
         "    env=env,\n",
         ")\n",
         "\n",
-        "pathlib.Path(\"/content/tunnel.log\").write_text(\"\")\n",
-        "subprocess.Popen(\n",
-        "    [\n",
-        "        \"/content/cloudflared\", \"tunnel\",\n",
-        "        \"--url\", \"http://127.0.0.1:5001\",\n",
-        "        \"--no-autoupdate\",\n",
-        "        \"--logfile\", \"/content/tunnel.log\",\n",
-        "        \"--loglevel\", \"info\",\n",
-        "    ],\n",
-        "    stdout=subprocess.DEVNULL,\n",
-        "    stderr=subprocess.DEVNULL,\n",
-        ")\n",
-        "\n",
-        "url = None\n",
         "for _ in range(60):\n",
-        "    time.sleep(2)\n",
-        "    match = re.search(r\"https://[a-z0-9-]+\\.trycloudflare\\.com\", pathlib.Path(\"/content/tunnel.log\").read_text())\n",
-        "    if match:\n",
-        "        url = match.group(0)\n",
+        "    try:\n",
+        "        urllib.request.urlopen(\"http://127.0.0.1:5001/v1/models\", timeout=2)\n",
         "        break\n",
-        "\n",
-        "if url:\n",
-        "    print(\"\\nPaste these two lines into .env.local, then restart the app:\\n\")\n",
-        "    print(f\"LLM_BASE_URL={url}/v1\")\n",
-        "    print(f\"LLM_API_KEY={KEY}\\n\")\n",
+        "    except Exception:\n",
+        "        time.sleep(2)\n",
         "else:\n",
-        "    print(\"No tunnel URL yet; open /content/tunnel.log and search for trycloudflare.com.\")\n",
+        "    raise SystemExit(\"server did not start; see /content/llama-server.log\")\n",
         "\n",
-        "while True:\n",
-        "    time.sleep(60)\n",
-        "    print(time.strftime(\"%H:%M:%S\"), \"server alive\", flush=True)"
+        "def ask(text, max_tokens=70):\n",
+        "    body = json.dumps({\n",
+        "        \"model\": \"local\",\n",
+        "        \"messages\": [{\"role\": \"user\", \"content\": text}],\n",
+        "        \"max_tokens\": max_tokens,\n",
+        "        \"temperature\": 0.9,\n",
+        "    }).encode()\n",
+        "    req = urllib.request.Request(\n",
+        "        \"http://127.0.0.1:5001/v1/chat/completions\",\n",
+        "        data=body,\n",
+        "        headers={\"content-type\": \"application/json\", \"authorization\": f\"Bearer {KEY}\"},\n",
+        "    )\n",
+        "    start = time.time()\n",
+        "    data = json.loads(urllib.request.urlopen(req, timeout=300).read())\n",
+        "    wall = time.time() - start\n",
+        "    timings = data.get(\"timings\", {})\n",
+        "    print(f\"wall={wall:.1f}s gen={timings.get('predicted_n')} decode={timings.get('predicted_per_second', 0):.1f} tok/s\")\n",
+        "    print(data[\"choices\"][0][\"message\"][\"content\"])\n",
+        "    return data\n",
+        "\n",
+        "ask(\"I take your hand and ask what you are afraid of.\")\n",
+        "\n",
+        "# Then call ask(\"...\") in a new cell to try other lines.\n",
+        "# If you also ran the tunnel cell, paste its trycloudflare.com URL into\n",
+        "# scripts/point-model.sh on the laptop to use this as the app backend."
       ]
     }
   ],
@@ -4358,8 +4370,8 @@ esac
 #   scripts/point-model.sh local
 #   scripts/point-model.sh https://xxxx.trycloudflare.com
 #
-# The Colab notebook prints a `LLM_BASE_URL=https://.../v1` line; you can pass
-# either the full line's URL or just the host. It is written to .env.local.
+# Pass a rented pod, a LAN host, or a tunnel URL; either the full URL or just
+# the host. The value is written to .env.local as LLM_BASE_URL.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
