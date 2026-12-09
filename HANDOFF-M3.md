@@ -324,7 +324,7 @@ llama-server \
 
 - `-c` must be at least `CONTEXT_BUDGET` plus `REPLY_MAX_TOKENS`. A prompt longer
   than the server context returns HTTP 400; llama-server does not truncate it.
-  `4096` fits a 1500-token budget and a 100-token reply; each extra 4096 of
+  `4096` fits a 1500-token budget and a 70-token reply; each extra 4096 of
   context costs about 1 GiB of KV cache on an 8B.
 - `-nr` disables weight repacking. Repacking copies the quantized weights into a
   faster layout, which is 3.2 GiB of anonymous memory for an 8B Q4. That pushed
@@ -364,10 +364,14 @@ llama-server \
   cold-start cost if you need longer history.
 - Reply length drives latency more than anything else. At 9 tokens/s, 100 tokens
   is about 11 seconds of generation, and an 8B on this CPU will not go below
-  that. `REPLY_MAX_TOKENS` in `lib/roleplay.ts` caps it; 60 to 70 lands near
-  8 seconds. Measured warm turn at 100 tokens: about 15 seconds wall, of which
-  11 is decode and the rest is prefill. A 4B model at 15 tokens/s does the same
-  reply in about 8 seconds.
+  that. `REPLY_MAX_TOKENS` in `lib/roleplay.ts` is `70` and acts as a safety net,
+  but the real length control is the hidden directive on the newest user message:
+  it asks for **at most two sentences and 40 words**, and the model stops on its
+  own at 35 to 65 tokens. Measured replies landed at 6 to 10 seconds, all ending
+  on a complete sentence. If the model does hit the cap, `cleanReply` trims to
+  the last complete sentence and closes any dangling `*italic*` or `"quote"`
+  rather than leaving a fragment. Raising the length means editing both the
+  directive and the cap.
 - The model is abliterated, so there is no separate moderation pass adding
   latency. Scene drift is an instruction-following limit.
 
@@ -3180,9 +3184,11 @@ describe("parseRichText", () => {
 
 ````ts
 // path: lib/roleplay.ts
-// Caps the reply length. Decode runs at about 7 tokens/s on an 8B CPU model, so
-// 100 tokens is roughly 14 seconds of generation. Raise it for longer prose.
-export const REPLY_MAX_TOKENS = 100;
+// Caps the reply length. Decode runs at about 9 tokens/s on an 8B CPU model, so
+// 70 tokens is roughly 8 seconds of generation. A cap this size lands mid
+// sentence, so cleanReply trims to the last complete sentence and closes any
+// dangling *italic* or "quote" before the text is stored.
+export const REPLY_MAX_TOKENS = 70;
 
 export function buildStopSequences(userName: string): string[] {
   return [`\n${userName}:`, "\nUser:", "<|im_end|>"];
@@ -3207,7 +3213,7 @@ Stay in the scene:
 - Continue the current moment and topic. Do not change location, skip time, or wrap up unless ${userName} does.
 
 Style:
-- Write 2 to 3 short sentences. Put actions and body language in *italics*, spoken words in plain text.
+- Write one or two short sentences. Put actions and body language in *italics*, spoken words in plain text.
 
 Most important: answer the thing ${userName} actually said or did. Do not dodge it.`;
 }
@@ -3215,12 +3221,17 @@ Most important: answer the thing ${userName} actually said or did. Do not dodge 
 /**
  * A hidden note appended to the newest user message for the model only. Small
  * local models drift into vague filler without a direct reminder at the end.
+ *
+ * The length lives here, not only in REPLY_MAX_TOKENS. Asked for two sentences
+ * the model stops on its own at about 35 to 65 tokens, so the cap stays a safety
+ * net instead of slicing a reply in half. Raise the numbers here if you raise
+ * the cap.
  */
 export function buildReplyDirective(
   charName: string,
   userName: string,
 ): string {
-  return `(OOC: Write ${charName}'s next reply now. Respond to the line above in 2 to 3 sentences. Answer what ${userName} said or did directly. Do not dodge, change the subject, or ask a clarifying question.)`;
+  return `(OOC: Write ${charName}'s next reply now. Respond in at most two sentences and 40 words. Answer what ${userName} said or did directly. Do not dodge, change the subject, or ask a clarifying question. Stop when the second sentence ends.)`;
 }
 
 export function estimateTokens(text: string): number {
@@ -3234,11 +3245,33 @@ function escapeRegExp(value: string) {
 /**
  * Removes a leading character label and any stop token the model echoed back.
  * The roleplay rules forbid name labels, but small local models still add them.
+ *
+ * A reply cut at REPLY_MAX_TOKENS usually stops in the middle of a sentence.
+ * trimToCompleteSentence drops that fragment, and closingDanglingMarkers repairs
+ * an *italic* or "quote" that was left open by the cut, so the stored text never
+ * ends mid-word or with unbalanced formatting.
  */
 export function cleanReply(text: string, charName: string): string {
   const withoutStop = text.replace(/<\|im_end\|>/g, "").trim();
   const label = new RegExp(`^${escapeRegExp(charName)}\\s*:\\s*`, "i");
-  return trimToCompleteSentence(withoutStop.replace(label, "").trim()).trim();
+  const body = withoutStop.replace(label, "").trim();
+  return closingDanglingMarkers(trimToCompleteSentence(body)).trim();
+}
+
+/**
+ * Appends the closing marker for an odd number of * or " characters. The cut
+ * happened after a sentence boundary but before the model closed the emphasis,
+ * so the missing character is unambiguous.
+ */
+function closingDanglingMarkers(text: string): string {
+  let result = text;
+  if ((result.match(/\*/g) ?? []).length % 2 === 1) {
+    result = `${result}*`;
+  }
+  if ((result.match(/"/g) ?? []).length % 2 === 1) {
+    result = `${result}"`;
+  }
+  return result;
 }
 
 const CLOSING_CHARACTERS = new Set(["*", '"', "”", "’", "'", ")"]);
@@ -3410,6 +3443,20 @@ describe("cleanReply", () => {
   it("leaves an unlabelled reply unchanged", () => {
     expect(cleanReply("*She smiles.*", "Mara")).toBe("*She smiles.*");
   });
+
+  it("drops a sentence the token cap cut in half", () => {
+    expect(cleanReply('*She turns away.* "I cannot do this', "Mara")).toBe(
+      "*She turns away.*",
+    );
+  });
+
+  it("closes an italic the cut left open", () => {
+    expect(cleanReply("*She turns away.", "Mara")).toBe("*She turns away.*");
+  });
+
+  it("closes a quote the cut left open", () => {
+    expect(cleanReply('"I need a moment.', "Mara")).toBe('"I need a moment."');
+  });
 });
 
 describe("buildStopSequences", () => {
@@ -3441,6 +3488,7 @@ describe("buildReplyDirective", () => {
 
     expect(directive).toContain("Write Mara's next reply now.");
     expect(directive).toContain("Answer what Ada said or did directly.");
+    expect(directive).toContain("at most two sentences and 40 words");
     expect(directive).toContain("Do not dodge");
   });
 });

@@ -1,6 +1,8 @@
-// Caps the reply length. Decode runs at about 7 tokens/s on an 8B CPU model, so
-// 100 tokens is roughly 14 seconds of generation. Raise it for longer prose.
-export const REPLY_MAX_TOKENS = 100;
+// Caps the reply length. Decode runs at about 9 tokens/s on an 8B CPU model, so
+// 70 tokens is roughly 8 seconds of generation. A cap this size lands mid
+// sentence, so cleanReply trims to the last complete sentence and closes any
+// dangling *italic* or "quote" before the text is stored.
+export const REPLY_MAX_TOKENS = 70;
 
 export function buildStopSequences(userName: string): string[] {
   return [`\n${userName}:`, "\nUser:", "<|im_end|>"];
@@ -25,7 +27,7 @@ Stay in the scene:
 - Continue the current moment and topic. Do not change location, skip time, or wrap up unless ${userName} does.
 
 Style:
-- Write 2 to 3 short sentences. Put actions and body language in *italics*, spoken words in plain text.
+- Write one or two short sentences. Put actions and body language in *italics*, spoken words in plain text.
 
 Most important: answer the thing ${userName} actually said or did. Do not dodge it.`;
 }
@@ -33,12 +35,17 @@ Most important: answer the thing ${userName} actually said or did. Do not dodge 
 /**
  * A hidden note appended to the newest user message for the model only. Small
  * local models drift into vague filler without a direct reminder at the end.
+ *
+ * The length lives here, not only in REPLY_MAX_TOKENS. Asked for two sentences
+ * the model stops on its own at about 35 to 65 tokens, so the cap stays a safety
+ * net instead of slicing a reply in half. Raise the numbers here if you raise
+ * the cap.
  */
 export function buildReplyDirective(
   charName: string,
   userName: string,
 ): string {
-  return `(OOC: Write ${charName}'s next reply now. Respond to the line above in 2 to 3 sentences. Answer what ${userName} said or did directly. Do not dodge, change the subject, or ask a clarifying question.)`;
+  return `(OOC: Write ${charName}'s next reply now. Respond in at most two sentences and 40 words. Answer what ${userName} said or did directly. Do not dodge, change the subject, or ask a clarifying question. Stop when the second sentence ends.)`;
 }
 
 export function estimateTokens(text: string): number {
@@ -52,11 +59,33 @@ function escapeRegExp(value: string) {
 /**
  * Removes a leading character label and any stop token the model echoed back.
  * The roleplay rules forbid name labels, but small local models still add them.
+ *
+ * A reply cut at REPLY_MAX_TOKENS usually stops in the middle of a sentence.
+ * trimToCompleteSentence drops that fragment, and closingDanglingMarkers repairs
+ * an *italic* or "quote" that was left open by the cut, so the stored text never
+ * ends mid-word or with unbalanced formatting.
  */
 export function cleanReply(text: string, charName: string): string {
   const withoutStop = text.replace(/<\|im_end\|>/g, "").trim();
   const label = new RegExp(`^${escapeRegExp(charName)}\\s*:\\s*`, "i");
-  return trimToCompleteSentence(withoutStop.replace(label, "").trim()).trim();
+  const body = withoutStop.replace(label, "").trim();
+  return closingDanglingMarkers(trimToCompleteSentence(body)).trim();
+}
+
+/**
+ * Appends the closing marker for an odd number of * or " characters. The cut
+ * happened after a sentence boundary but before the model closed the emphasis,
+ * so the missing character is unambiguous.
+ */
+function closingDanglingMarkers(text: string): string {
+  let result = text;
+  if ((result.match(/\*/g) ?? []).length % 2 === 1) {
+    result = `${result}*`;
+  }
+  if ((result.match(/"/g) ?? []).length % 2 === 1) {
+    result = `${result}"`;
+  }
+  return result;
 }
 
 const CLOSING_CHARACTERS = new Set(["*", '"', "”", "’", "'", ")"]);

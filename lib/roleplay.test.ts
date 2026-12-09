@@ -86,6 +86,20 @@ describe("cleanReply", () => {
   it("leaves an unlabelled reply unchanged", () => {
     expect(cleanReply("*She smiles.*", "Mara")).toBe("*She smiles.*");
   });
+
+  it("drops a sentence the token cap cut in half", () => {
+    expect(cleanReply('*She turns away.* "I cannot do this', "Mara")).toBe(
+      "*She turns away.*",
+    );
+  });
+
+  it("closes an italic the cut left open", () => {
+    expect(cleanReply("*She turns away.", "Mara")).toBe("*She turns away.*");
+  });
+
+  it("closes a quote the cut left open", () => {
+    expect(cleanReply('"I need a moment.', "Mara")).toBe('"I need a moment."');
+  });
 });
 
 describe("buildStopSequences", () => {
@@ -117,6 +131,7 @@ describe("buildReplyDirective", () => {
 
     expect(directive).toContain("Write Mara's next reply now.");
     expect(directive).toContain("Answer what Ada said or did directly.");
+    expect(directive).toContain("at most two sentences and 40 words");
     expect(directive).toContain("Do not dodge");
   });
 });

@@ -244,7 +244,7 @@ llama-server \
 
 - `-c` must be at least `CONTEXT_BUDGET` plus `REPLY_MAX_TOKENS`. A prompt longer
   than the server context returns HTTP 400; llama-server does not truncate it.
-  `4096` fits a 1500-token budget and a 100-token reply; each extra 4096 of
+  `4096` fits a 1500-token budget and a 70-token reply; each extra 4096 of
   context costs about 1 GiB of KV cache on an 8B.
 - `-nr` disables weight repacking. Repacking copies the quantized weights into a
   faster layout, which is 3.2 GiB of anonymous memory for an 8B Q4. That pushed
@@ -284,10 +284,14 @@ llama-server \
   cold-start cost if you need longer history.
 - Reply length drives latency more than anything else. At 9 tokens/s, 100 tokens
   is about 11 seconds of generation, and an 8B on this CPU will not go below
-  that. `REPLY_MAX_TOKENS` in `lib/roleplay.ts` caps it; 60 to 70 lands near
-  8 seconds. Measured warm turn at 100 tokens: about 15 seconds wall, of which
-  11 is decode and the rest is prefill. A 4B model at 15 tokens/s does the same
-  reply in about 8 seconds.
+  that. `REPLY_MAX_TOKENS` in `lib/roleplay.ts` is `70` and acts as a safety net,
+  but the real length control is the hidden directive on the newest user message:
+  it asks for **at most two sentences and 40 words**, and the model stops on its
+  own at 35 to 65 tokens. Measured replies landed at 6 to 10 seconds, all ending
+  on a complete sentence. If the model does hit the cap, `cleanReply` trims to
+  the last complete sentence and closes any dangling `*italic*` or `"quote"`
+  rather than leaving a fragment. Raising the length means editing both the
+  directive and the cap.
 - The model is abliterated, so there is no separate moderation pass adding
   latency. Scene drift is an instruction-following limit.
 
