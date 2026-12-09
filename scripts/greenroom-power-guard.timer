@@ -1,0 +1,11 @@
+[Unit]
+Description=Re-check the Greenroom CPU performance profile
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=15s
+AccuracySec=2s
+Unit=greenroom-power-guard.service
+
+[Install]
+WantedBy=timers.target

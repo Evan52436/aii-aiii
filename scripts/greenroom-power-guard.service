@@ -1,0 +1,8 @@
+[Unit]
+Description=Keep the CPU at maximum performance while Greenroom runs on wall power
+After=tuned.service
+ConditionPathExists=/sys/class/power_supply
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/greenroom-power-guard

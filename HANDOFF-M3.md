@@ -466,6 +466,41 @@ MODEL=/path/to/stheno.gguf scripts/start-ai.sh
 `PORT`, `HOST`, `CTX`, `THREADS`, `MODEL`, `RESTART`, `PUBLIC_URL` and
 `MODEL_LOG` are environment overrides; the defaults match the local CPU setup.
 
+## Turning the screen off without stopping the server
+
+```bash
+scripts/screen-off.sh          # panel off
+scripts/screen-off.sh on       # or just press a key
+scripts/screen-off.sh status
+```
+
+This is DPMS only: the model server, the web app and the tunnel keep running.
+Hyprland 0.57 uses Lua dispatchers (`hl.dsp.dpms("off")`); older releases use
+`hyprctl dispatch dpms off`, and the script tries both. It also re-sends DPMS
+off if a stale `hypridle` resume event turns the panel back on, which is what
+caused the flicker.
+
+DPMS is not an idle inhibitor. `hypridle` still suspends the machine after 15
+minutes without input, so for an unattended night use the caffeine toggle or
+`scripts/overnight.sh` as well.
+
+## Keeping the CPU at performance
+
+The install-time udev rule used to switch to `laptop-battery-powersave` whenever
+*any* `power_supply` went offline. USB-C ports register as power supplies too, so
+unplugging a monitor changed the profile even with the charger connected. Run
+this once to fix the rule and install a 15-second guard:
+
+```bash
+scripts/install-power-guard.sh
+```
+
+The corrected `/etc/udev/rules.d/99-tuned-power.rules` only reacts to the Mains
+adapter. `greenroom-power-guard.timer` re-applies `throughput-performance` and
+the `performance` governor while on AC, so a thermal-degradation event from
+`tuned-ppd` or a power-profile click in the shell cannot leave the CPU slow.
+On battery the guard does nothing, so the powersave profile still applies.
+
 ## Keeping the laptop awake overnight
 
 This machine runs Hyprland with `hypridle`, which locks at 5 minutes, turns the
@@ -662,6 +697,8 @@ colab/
 scripts/
   start-ai.sh           checks the tunnel, pins CPU performance, starts the model
   screen-off.sh         turns the panel off without stopping anything
+  power-guard.sh        re-applies performance while on AC (systemd timer)
+  install-power-guard.sh  installs the udev rule and guard timer (sudo)
   overnight.sh          blocks suspend/lid-suspend for an overnight session
   point-model.sh        rewrites LLM_BASE_URL and restarts the app
 drizzle/                committed SQL migrations and journal
@@ -4683,35 +4720,219 @@ print("off" if monitors and all(not m["dpmsStatus"] for m in monitors) else "on"
 }
 
 # Hyprland 0.57 replaced dispatchers with Lua calls: `hl.dsp.dpms("off")`.
-# Older versions take `hyprctl dispatch dpms off`, so fall back to it when the
-# first form does not change the state.
+# Older versions take `hyprctl dispatch dpms off`. The Lua call is tried first
+# and the legacy form only if it never changes the state.
 set_dpms() {
   local want="$1"
-  hyprctl dispatch "hl.dsp.dpms(\"$want\")" >/dev/null 2>&1 || true
+  local attempt stable
+
+  for attempt in 1 2 3; do
+    hyprctl dispatch "hl.dsp.dpms(\"$want\")" >/dev/null 2>&1 || true
+
+    # hypridle's on-resume can fire a stale DPMS "on" a moment after our
+    # dispatch, which is the flicker. Re-send whenever the state drifts back,
+    # and only accept the result once it has held for about a second.
+    stable=0
+    for _ in $(seq 1 40); do
+      sleep 0.15
+      if [[ "$(state)" == "$want" ]]; then
+        stable=$((stable + 1))
+        [[ $stable -ge 7 ]] && return 0
+      else
+        stable=0
+        hyprctl dispatch "hl.dsp.dpms(\"$want\")" >/dev/null 2>&1 || true
+      fi
+    done
+  done
+
+  hyprctl dispatch dpms "$want" >/dev/null 2>&1 || true
   sleep 0.5
-  if [[ "$(state)" != "$want" ]]; then
-    hyprctl dispatch dpms "$want" >/dev/null 2>&1 || true
-    sleep 0.5
+  if [[ "$(state)" == "$want" ]]; then
+    return 0
   fi
-  if [[ "$(state)" != "$want" ]]; then
-    echo "could not set DPMS $want" >&2
-    exit 1
+  echo "could not set DPMS $want" >&2
+  return 1
+}
+
+# DPMS off must not cost performance: the model keeps serving while the panel
+# is dark. Report drift, and repair it silently when sudo needs no password.
+check_power() {
+  local profile governor g
+
+  profile="$(tuned-adm active 2>/dev/null | sed 's/^Current active profile: //' || true)"
+  governor="$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo unknown)"
+
+  if [[ "$profile" == "throughput-performance" && "$governor" == "performance" ]]; then
+    return 0
   fi
+
+  if sudo -n true 2>/dev/null; then
+    sudo -n tuned-adm profile throughput-performance >/dev/null 2>&1 || true
+    for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+      echo performance | sudo -n tee "$g" >/dev/null 2>&1 || true
+    done
+    profile="$(tuned-adm active 2>/dev/null | sed 's/^Current active profile: //' || true)"
+    governor="$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo unknown)"
+    echo "cpu: restored profile=$profile governor=$governor" >&2
+    return 0
+  fi
+
+  echo "warning: profile=$profile governor=$governor; run scripts/install-power-guard.sh once (needs sudo)" >&2
 }
 
 case "$action" in
-  off) set_dpms off ;;
-  on) set_dpms on ;;
+  off)
+    check_power
+    set_dpms off
+    ;;
+  on)
+    set_dpms on
+    ;;
   toggle)
     if [[ "$(state)" == "off" ]]; then set_dpms on; else set_dpms off; fi
     ;;
   status)
     echo "screen: $(state)"
-    exit 0
     ;;
   *)
     echo "usage: $0 [off|on|toggle|status]" >&2
     exit 2
     ;;
 esac
+````
+
+### `scripts/power-guard.sh`
+
+````bash
+// path: scripts/power-guard.sh
+#!/usr/bin/env bash
+# Keep the CPU at maximum performance while the laptop is on wall power.
+#
+# Run as root, either from the systemd timer installed by
+# scripts/install-power-guard.sh or by hand: sudo scripts/power-guard.sh
+#
+# Why this exists: a usb-c monitor or charger connects as its own power_supply
+# with `online = 0` when it is unplugged. The old udev rule matched any
+# power_supply going offline, so pulling a monitor switched the tuned profile to
+# laptop-battery-powersave even with the charger still connected. The corrected
+# rule only listens to the Mains adapter; this guard is the backstop for
+# anything else that changes the profile.
+set -euo pipefail
+
+ac_online() {
+  local p
+  for p in /sys/class/power_supply/*; do
+    [[ "$(cat "$p/type" 2>/dev/null)" == "Mains" ]] || continue
+    [[ "$(cat "$p/online" 2>/dev/null)" == "1" ]] && return 0
+  done
+  return 1
+}
+
+# On battery the powersave profile is the right choice; do not fight it.
+ac_online || exit 0
+
+changed=0
+
+profile="$(tuned-adm active 2>/dev/null | sed 's/^Current active profile: //' || true)"
+if [[ "$profile" != "throughput-performance" ]]; then
+  tuned-adm profile throughput-performance >/dev/null 2>&1 || true
+  changed=1
+fi
+
+for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+  if [[ "$(cat "$g" 2>/dev/null)" != "performance" ]]; then
+    echo performance > "$g" 2>/dev/null || true
+    changed=1
+  fi
+done
+
+if [[ "$changed" == 1 ]]; then
+  profile="$(tuned-adm active 2>/dev/null | sed 's/^Current active profile: //' || true)"
+  governor="$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo unknown)"
+  logger -t greenroom-power-guard "restored performance (profile=$profile governor=$governor)"
+fi
+````
+
+### `scripts/install-power-guard.sh`
+
+````bash
+// path: scripts/install-power-guard.sh
+#!/usr/bin/env bash
+# Install the power fixes once. Needs sudo.
+#
+# It does two things:
+#   1. Replaces /etc/udev/rules.d/99-tuned-power.rules so only the wall adapter
+#      can switch the tuned profile, not a usb-c monitor going offline.
+#   2. Installs a small systemd timer that re-applies throughput-performance
+#      every 15 seconds while on AC, so nothing else (tuned-ppd thermal
+#      degradation, the shell's power UI) can silently leave the CPU slow.
+#
+# Uninstall:
+#   sudo systemctl disable --now greenroom-power-guard.timer
+#   sudo rm /etc/systemd/system/greenroom-power-guard.{service,timer} \
+#           /usr/local/sbin/greenroom-power-guard
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+sudo -v
+
+sudo install -m 755 scripts/power-guard.sh /usr/local/sbin/greenroom-power-guard
+sudo install -m 644 scripts/99-tuned-power.rules /etc/udev/rules.d/99-tuned-power.rules
+sudo install -m 644 scripts/greenroom-power-guard.service /etc/systemd/system/
+sudo install -m 644 scripts/greenroom-power-guard.timer /etc/systemd/system/
+
+sudo udevadm control --reload-rules
+sudo udevadm trigger --subsystem-match=power_supply
+sudo systemctl daemon-reload
+sudo systemctl enable --now greenroom-power-guard.timer
+
+# Apply it now rather than waiting for the first timer tick.
+sudo systemctl start greenroom-power-guard.service
+
+printf 'profile  %s\n' "$(tuned-adm active | sed 's/^Current active profile: //')"
+printf 'governor %s\n' "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor)"
+printf 'timer    %s\n' "$(systemctl is-active greenroom-power-guard.timer)"
+````
+
+### `scripts/99-tuned-power.rules`
+
+````ini
+# path: scripts/99-tuned-power.rules
+# Only react to the wall adapter. USB-C ports also register as power_supply
+# devices and report online=0 when a monitor or cable is unplugged, which used
+# to switch the CPU to powersave while still on AC.
+SUBSYSTEM=="power_supply", ATTR{type}=="Mains", ATTR{online}=="1", ACTION=="change", RUN+="/usr/bin/systemd-run --no-block /usr/bin/tuned-adm profile throughput-performance"
+SUBSYSTEM=="power_supply", ATTR{type}=="Mains", ATTR{online}=="0", ACTION=="change", RUN+="/usr/bin/systemd-run --no-block /usr/bin/tuned-adm profile laptop-battery-powersave"
+````
+
+### `scripts/greenroom-power-guard.service`
+
+````ini
+# path: scripts/greenroom-power-guard.service
+[Unit]
+Description=Keep the CPU at maximum performance while Greenroom runs on wall power
+After=tuned.service
+ConditionPathExists=/sys/class/power_supply
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/greenroom-power-guard
+````
+
+### `scripts/greenroom-power-guard.timer`
+
+````ini
+# path: scripts/greenroom-power-guard.timer
+[Unit]
+Description=Re-check the Greenroom CPU performance profile
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=15s
+AccuracySec=2s
+Unit=greenroom-power-guard.service
+
+[Install]
+WantedBy=timers.target
 ````

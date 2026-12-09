@@ -379,6 +379,41 @@ MODEL=/path/to/stheno.gguf scripts/start-ai.sh
 `PORT`, `HOST`, `CTX`, `THREADS`, `MODEL`, `RESTART`, `PUBLIC_URL` and
 `MODEL_LOG` are environment overrides; the defaults match the local CPU setup.
 
+## Turning the screen off without stopping the server
+
+```bash
+scripts/screen-off.sh          # panel off
+scripts/screen-off.sh on       # or just press a key
+scripts/screen-off.sh status
+```
+
+This is DPMS only: the model server, the web app and the tunnel keep running.
+Hyprland 0.57 uses Lua dispatchers (`hl.dsp.dpms("off")`); older releases use
+`hyprctl dispatch dpms off`, and the script tries both. It also re-sends DPMS
+off if a stale `hypridle` resume event turns the panel back on, which is what
+caused the flicker.
+
+DPMS is not an idle inhibitor. `hypridle` still suspends the machine after 15
+minutes without input, so for an unattended night use the caffeine toggle or
+`scripts/overnight.sh` as well.
+
+## Keeping the CPU at performance
+
+The install-time udev rule used to switch to `laptop-battery-powersave` whenever
+*any* `power_supply` went offline. USB-C ports register as power supplies too, so
+unplugging a monitor changed the profile even with the charger connected. Run
+this once to fix the rule and install a 15-second guard:
+
+```bash
+scripts/install-power-guard.sh
+```
+
+The corrected `/etc/udev/rules.d/99-tuned-power.rules` only reacts to the Mains
+adapter. `greenroom-power-guard.timer` re-applies `throughput-performance` and
+the `performance` governor while on AC, so a thermal-degradation event from
+`tuned-ppd` or a power-profile click in the shell cannot leave the CPU slow.
+On battery the guard does nothing, so the powersave profile still applies.
+
 ## Keeping the laptop awake overnight
 
 This machine runs Hyprland with `hypridle`, which locks at 5 minutes, turns the
@@ -575,6 +610,8 @@ colab/
 scripts/
   start-ai.sh           checks the tunnel, pins CPU performance, starts the model
   screen-off.sh         turns the panel off without stopping anything
+  power-guard.sh        re-applies performance while on AC (systemd timer)
+  install-power-guard.sh  installs the udev rule and guard timer (sudo)
   overnight.sh          blocks suspend/lid-suspend for an overnight session
   point-model.sh        rewrites LLM_BASE_URL and restarts the app
 drizzle/                committed SQL migrations and journal

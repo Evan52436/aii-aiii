@@ -1,0 +1,5 @@
+# Only react to the wall adapter. USB-C ports also register as power_supply
+# devices and report online=0 when a monitor or cable is unplugged, which used
+# to switch the CPU to powersave while still on AC.
+SUBSYSTEM=="power_supply", ATTR{type}=="Mains", ATTR{online}=="1", ACTION=="change", RUN+="/usr/bin/systemd-run --no-block /usr/bin/tuned-adm profile throughput-performance"
+SUBSYSTEM=="power_supply", ATTR{type}=="Mains", ATTR{online}=="0", ACTION=="change", RUN+="/usr/bin/systemd-run --no-block /usr/bin/tuned-adm profile laptop-battery-powersave"
