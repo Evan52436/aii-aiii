@@ -26,6 +26,9 @@ rate limiting arrive later.
   and tag filtering
 - Live persona token estimate (`chars / 4`), greeting length warning, and field
   hints/placeholders
+- `/settings` for your display name and persona: what the character knows about
+  you, who you are, and how you met. It joins the cached system prompt, so it
+  costs nothing on later replies
 - `/chats` conversation list with the latest reply and updated date
 - `/chats/[id]` fullscreen chat screen with saved history, greeting, optimistic
   send, a typing indicator while the model answers, and *italic* rendering for
@@ -392,8 +395,9 @@ persona.
 - `messages` also carries `user_id`. The column list in the original brief does
   not show it, but the "user_id on all tables" rule wins.
 - Chat prompt assembly reads `user_settings` for the display name, user persona,
-  and temperature. Until the settings editor exists, a missing row falls back to
-  `"User"`, an empty persona, and `0.9`.
+  and temperature. The `/settings` page edits the name and persona through
+  `PUT /api/settings`. A missing row falls back to `"User"`, an empty persona,
+  and `0.9`.
 - Per-chat generation settings are not stored yet. `user_settings` holds the
   user defaults; the per-chat drawer arrives in milestone 4.
 - The migrations use `gen_random_uuid()`, available on Postgres 13 and newer,
@@ -425,11 +429,12 @@ app/
     characters/         My Characters, detail, edit
     create/             character form
     chats/              conversation list and chat screen
-    settings/           placeholder for milestone 4
+    settings/           appearance, your persona, and account
   api/
     auth/               login and logout
     characters/         character CRUD
     chats/              chat list, chat detail, send message
+    settings/           your display name and persona
   login/                password gate
   globals.css           theme tokens and base styles
 components/

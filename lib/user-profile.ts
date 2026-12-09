@@ -43,3 +43,25 @@ export async function getUserProfile(userId: string): Promise<UserProfile> {
     maxTokens: settings?.maxTokens ?? REPLY_MAX_TOKENS,
   };
 }
+
+export async function saveUserProfile({
+  userId,
+  displayName,
+  persona,
+}: {
+  userId: string;
+  displayName: string;
+  persona: string;
+}): Promise<void> {
+  await db
+    .insert(userSettings)
+    .values({
+      userId,
+      displayName,
+      userPersona: persona,
+    })
+    .onConflictDoUpdate({
+      target: userSettings.userId,
+      set: { displayName, userPersona: persona },
+    });
+}

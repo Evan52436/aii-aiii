@@ -17,10 +17,12 @@ Generated from the working tree. Chat core: chat list, fullscreen mobile chat, m
 - `app/api/chats/route.ts`
 - `app/api/chats/[id]/route.ts`
 - `app/api/chats/[id]/messages/route.ts`
+- `app/api/settings/route.ts`
 - `components/app-chrome.tsx`
 - `components/chat-view.tsx`
 - `components/nav.tsx`
 - `components/start-chat-button.tsx`
+- `components/user-persona-form.tsx`
 - `components/ui/avatar.tsx`
 - `lib/auth.ts`
 - `lib/chat-prompt.ts`
@@ -33,6 +35,8 @@ Generated from the working tree. Chat core: chat list, fullscreen mobile chat, m
 - `lib/rich-text.test.ts`
 - `lib/roleplay.ts`
 - `lib/roleplay.test.ts`
+- `lib/settings-schema.ts`
+- `lib/settings-schema.test.ts`
 - `lib/user-profile.ts`
 - `vitest.config.mts`
 
@@ -106,6 +110,9 @@ rate limiting arrive later.
   and tag filtering
 - Live persona token estimate (`chars / 4`), greeting length warning, and field
   hints/placeholders
+- `/settings` for your display name and persona: what the character knows about
+  you, who you are, and how you met. It joins the cached system prompt, so it
+  costs nothing on later replies
 - `/chats` conversation list with the latest reply and updated date
 - `/chats/[id]` fullscreen chat screen with saved history, greeting, optimistic
   send, a typing indicator while the model answers, and *italic* rendering for
@@ -472,8 +479,9 @@ persona.
 - `messages` also carries `user_id`. The column list in the original brief does
   not show it, but the "user_id on all tables" rule wins.
 - Chat prompt assembly reads `user_settings` for the display name, user persona,
-  and temperature. Until the settings editor exists, a missing row falls back to
-  `"User"`, an empty persona, and `0.9`.
+  and temperature. The `/settings` page edits the name and persona through
+  `PUT /api/settings`. A missing row falls back to `"User"`, an empty persona,
+  and `0.9`.
 - Per-chat generation settings are not stored yet. `user_settings` holds the
   user defaults; the per-chat drawer arrives in milestone 4.
 - The migrations use `gen_random_uuid()`, available on Postgres 13 and newer,
@@ -505,11 +513,12 @@ app/
     characters/         My Characters, detail, edit
     create/             character form
     chats/              conversation list and chat screen
-    settings/           placeholder for milestone 4
+    settings/           appearance, your persona, and account
   api/
     auth/               login and logout
     characters/         character CRUD
     chats/              chat list, chat detail, send message
+    settings/           your display name and persona
   login/                password gate
   globals.css           theme tokens and base styles
 components/
@@ -986,18 +995,27 @@ import type { Metadata } from "next";
 
 import { LogoutButton } from "@/components/logout-button";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { UserPersonaForm } from "@/components/user-persona-form";
+import { getCurrentUserId } from "@/lib/auth";
+import { getUserProfile } from "@/lib/user-profile";
 
 export const metadata: Metadata = {
   title: "Settings",
 };
 
-export default function SettingsPage() {
+export const dynamic = "force-dynamic";
+
+export default async function SettingsPage() {
+  const userId = await getCurrentUserId();
+  const profile = await getUserProfile(userId);
+
   return (
     <div className="max-w-2xl">
       <header>
         <h1 className="font-serif text-3xl sm:text-4xl">Settings</h1>
         <p className="mt-2 leading-7 text-muted">
-          How this greenroom looks, who can enter, and how the model answers.
+          How this greenroom looks, who you are in the scene, and how the model
+          answers.
         </p>
       </header>
 
@@ -1017,6 +1035,25 @@ export default function SettingsPage() {
             </div>
             <ThemeToggle />
           </div>
+        </section>
+
+        <section
+          aria-labelledby="persona-heading"
+          className="rounded-2xl border border-border bg-surface p-5 md:p-6"
+        >
+          <h2 id="persona-heading" className="font-serif text-xl">
+            You, in the story
+          </h2>
+          <p className="mt-1 text-sm leading-6 text-muted">
+            The character reads this before every reply, so it can treat you as
+            a person with a history rather than a stranger. It is part of the
+            prompt that is cached after the first message in a chat, so later
+            replies are not slower.
+          </p>
+          <UserPersonaForm
+            initialDisplayName={profile.displayName}
+            initialPersona={profile.persona}
+          />
         </section>
 
         <section
@@ -1043,12 +1080,8 @@ export default function SettingsPage() {
             Chat defaults
           </h2>
           <p className="mt-1 text-sm leading-6 text-muted">
-            Chat uses the display name, your persona, and temperature stored in
-            user settings. Until this form exists, a missing row falls back to
-            &quot;User&quot;, an empty persona, and 0.9.
-          </p>
-          <p className="mt-3 text-sm text-muted">
-            Editing arrives with the chat settings drawer.
+            Temperature stays at 0.9 and reply length is capped at 70 tokens.
+            A missing persona falls back to a neutral &quot;User&quot;.
           </p>
         </section>
       </div>
@@ -3543,6 +3576,28 @@ export async function getUserProfile(userId: string): Promise<UserProfile> {
     maxTokens: settings?.maxTokens ?? REPLY_MAX_TOKENS,
   };
 }
+
+export async function saveUserProfile({
+  userId,
+  displayName,
+  persona,
+}: {
+  userId: string;
+  displayName: string;
+  persona: string;
+}): Promise<void> {
+  await db
+    .insert(userSettings)
+    .values({
+      userId,
+      displayName,
+      userPersona: persona,
+    })
+    .onConflictDoUpdate({
+      target: userSettings.userId,
+      set: { displayName, userPersona: persona },
+    });
+}
 ````
 
 ### `vitest.config.mts`
@@ -3595,3 +3650,311 @@ grep -ri "gradient" app components
 12. Delete a character with chats. The conversations disappear from `/chats`.
 13. Resize to 360px. The chat header and composer fit, tap targets are at least 44px, and there is no horizontal scroll.
 14. Toggle the theme. The neutral palette inverts and the choice persists in both the chat and the rest of the shell.
+
+### `app/api/settings/route.ts`
+
+````ts
+// path: app/api/settings/route.ts
+import { NextResponse } from "next/server";
+
+import { getCurrentUserId } from "@/lib/auth";
+import { toFieldErrors } from "@/lib/character-schema";
+import { userSettingsInputSchema } from "@/lib/settings-schema";
+import { getUserProfile, saveUserProfile } from "@/lib/user-profile";
+
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  try {
+    const userId = await getCurrentUserId();
+    const profile = await getUserProfile(userId);
+
+    return NextResponse.json({
+      settings: {
+        displayName: profile.displayName,
+        persona: profile.persona,
+      },
+    });
+  } catch (error) {
+    console.error("GET /api/settings failed", error);
+    return NextResponse.json(
+      { error: "Could not load your persona." },
+      { status: 500 },
+    );
+  }
+}
+
+export async function PUT(request: Request) {
+  try {
+    const userId = await getCurrentUserId();
+
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Send your settings as JSON." },
+        { status: 400 },
+      );
+    }
+
+    const parsed = userSettingsInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error: "Check the highlighted fields.",
+          fields: toFieldErrors(parsed.error),
+        },
+        { status: 400 },
+      );
+    }
+
+    await saveUserProfile({
+      userId,
+      displayName: parsed.data.displayName,
+      persona: parsed.data.persona,
+    });
+
+    return NextResponse.json({
+      settings: {
+        displayName: parsed.data.displayName,
+        persona: parsed.data.persona,
+      },
+    });
+  } catch (error) {
+    console.error("PUT /api/settings failed", error);
+    return NextResponse.json(
+      { error: "Could not save your persona." },
+      { status: 500 },
+    );
+  }
+}
+````
+
+### `components/user-persona-form.tsx`
+
+````tsx
+// path: components/user-persona-form.tsx
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState, type FormEvent } from "react";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/components/ui/toast";
+import { toFieldErrors } from "@/lib/character-schema";
+import { estimateTokens } from "@/lib/roleplay";
+import {
+  USER_PERSONA_MAX_CHARS,
+  userSettingsInputSchema,
+} from "@/lib/settings-schema";
+
+export function UserPersonaForm({
+  initialDisplayName,
+  initialPersona,
+}: {
+  initialDisplayName: string;
+  initialPersona: string;
+}) {
+  const router = useRouter();
+  const toast = useToast();
+  const [displayName, setDisplayName] = useState(initialDisplayName);
+  const [persona, setPersona] = useState(initialPersona);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [pending, setPending] = useState(false);
+
+  const personaTokens = estimateTokens(persona);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setFieldErrors({});
+
+    const parsed = userSettingsInputSchema.safeParse({ displayName, persona });
+    if (!parsed.success) {
+      const fields = toFieldErrors(parsed.error);
+      setFieldErrors(fields);
+      toast.error(Object.values(fields)[0] ?? "Check the highlighted fields.");
+      return;
+    }
+
+    setPending(true);
+
+    try {
+      const response = await fetch("/api/settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(parsed.data),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { settings?: { displayName: string; persona: string }; error?: string; fields?: Record<string, string> }
+        | null;
+
+      if (!response.ok || !data?.settings) {
+        if (data?.fields) setFieldErrors(data.fields);
+        toast.error(data?.error ?? "Could not save your persona.");
+        return;
+      }
+
+      setDisplayName(data.settings.displayName);
+      setPersona(data.settings.persona);
+      toast.success("Persona saved. New replies will use it.");
+      router.refresh();
+    } catch {
+      toast.error("The server did not answer. Try again.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-5">
+      <div>
+        <label htmlFor="displayName" className="text-sm font-medium">
+          Your name
+        </label>
+        <p id="displayName-hint" className="mt-1 text-xs leading-5 text-muted">
+          The character uses this name when it talks to you.
+        </p>
+        <Input
+          id="displayName"
+          name="displayName"
+          className="mt-2"
+          value={displayName}
+          onChange={(event) => setDisplayName(event.target.value)}
+          maxLength={40}
+          placeholder="Ada"
+          aria-invalid={fieldErrors.displayName ? true : undefined}
+          aria-describedby="displayName-hint"
+        />
+        {fieldErrors.displayName ? (
+          <p role="alert" className="mt-1 text-xs text-neutral-300">
+            {fieldErrors.displayName}
+          </p>
+        ) : null}
+      </div>
+
+      <div>
+        <div className="flex items-baseline justify-between gap-3">
+          <label htmlFor="persona" className="text-sm font-medium">
+            About you
+          </label>
+          <span className="text-xs text-muted">
+            {persona.length}/{USER_PERSONA_MAX_CHARS}
+          </span>
+        </div>
+        <p id="persona-hint" className="mt-1 text-xs leading-5 text-muted">
+          A few facts the character should keep in mind: who you are, what you
+          look like, how you know each other. Written from the character&apos;s
+          point of view.
+        </p>
+        <Textarea
+          id="persona"
+          name="persona"
+          className="mt-2"
+          value={persona}
+          onChange={(event) => setPersona(event.target.value)}
+          maxLength={USER_PERSONA_MAX_CHARS}
+          placeholder="A cartographer in her thirties who distrusts maps. You met Mara at the harbour two winters ago."
+          aria-invalid={fieldErrors.persona ? true : undefined}
+          aria-describedby="persona-hint"
+        />
+        {fieldErrors.persona ? (
+          <p role="alert" className="mt-1 text-xs text-neutral-300">
+            {fieldErrors.persona}
+          </p>
+        ) : (
+          <p className="mt-1 text-xs text-muted">
+            About {personaTokens} tokens. This is read once per chat, so it does
+            not slow down later replies.
+          </p>
+        )}
+      </div>
+
+      <Button type="submit" disabled={pending}>
+        {pending ? "Saving..." : "Save persona"}
+      </Button>
+    </form>
+  );
+}
+````
+
+### `lib/settings-schema.ts`
+
+````ts
+// path: lib/settings-schema.ts
+import { z } from "zod";
+
+// The persona is pasted into the system prompt, which is prefilled once per
+// chat and cached afterwards. Keeping it short bounds the cold-start cost and
+// leaves room in CONTEXT_BUDGET for the actual conversation.
+export const USER_PERSONA_MAX_CHARS = 600;
+
+export const userSettingsInputSchema = z.object({
+  displayName: z
+    .string()
+    .trim()
+    .min(1, "Add the name the character should call you.")
+    .max(40, "Keep the name to 40 characters or fewer."),
+  persona: z
+    .string()
+    .trim()
+    .max(
+      USER_PERSONA_MAX_CHARS,
+      `Keep the persona to ${USER_PERSONA_MAX_CHARS} characters so it does not crowd out the chat history.`,
+    ),
+});
+
+export type UserSettingsInput = z.infer<typeof userSettingsInputSchema>;
+````
+
+### `lib/settings-schema.test.ts`
+
+````ts
+// path: lib/settings-schema.test.ts
+import { describe, expect, it } from "vitest";
+
+import { USER_PERSONA_MAX_CHARS, userSettingsInputSchema } from "./settings-schema";
+
+describe("userSettingsInputSchema", () => {
+  it("trims the name and persona", () => {
+    const parsed = userSettingsInputSchema.parse({
+      displayName: "  Ada  ",
+      persona: "  A cartographer.  ",
+    });
+
+    expect(parsed).toEqual({
+      displayName: "Ada",
+      persona: "A cartographer.",
+    });
+  });
+
+  it("requires a name", () => {
+    const result = userSettingsInputSchema.safeParse({
+      displayName: "   ",
+      persona: "",
+    });
+
+    expect(result.success).toBe(false);
+  });
+
+  it("allows an empty persona", () => {
+    const result = userSettingsInputSchema.safeParse({
+      displayName: "Ada",
+      persona: "",
+    });
+
+    expect(result.success).toBe(true);
+  });
+
+  it("rejects a persona longer than the cap", () => {
+    const result = userSettingsInputSchema.safeParse({
+      displayName: "Ada",
+      persona: "x".repeat(USER_PERSONA_MAX_CHARS + 1),
+    });
+
+    expect(result.success).toBe(false);
+  });
+});
+````
