@@ -340,6 +340,35 @@ This is not a replacement for an always-on host. It is the cheapest way to get
 GPU-speed replies without owning a GPU; for a permanent endpoint use a rented
 GPU pod or the homelab.
 
+## Keeping the laptop awake overnight
+
+This machine runs Hyprland with `hypridle`, which locks at 5 minutes, turns the
+panel off at 10, and **suspends at 15 minutes of no input**. Overnight that kills
+the app and any model tab. `scripts/overnight.sh` fixes it without sudo and
+without editing your dotfiles:
+
+```bash
+scripts/overnight.sh start    # before bed
+scripts/overnight.sh status
+scripts/overnight.sh stop     # in the morning
+```
+
+`start` does two things:
+
+- Holds a `systemd-inhibit --what=sleep:handle-lid-switch` lock, so closing the
+  lid or any suspend request is blocked while it runs.
+- Writes a temporary hypridle config with the `systemctl suspend` listener
+  removed and runs hypridle with it. Locking at 5 minutes and DPMS off at 10
+  still happen, so the screen still blanks; input wakes it. `stop` restores the
+  normal config (`~/.config/demonshot/hypridle.conf`) and releases the lock.
+
+Keep it plugged in: with the lid closed and the lock held, the battery would be
+the only thing keeping it alive. The script does not start the app or the model
+server; start those first (or the Colab notebook), then run `start`.
+
+If you only need speed and no overnight access, skip all of this. The inhibit
+is for the case where you want to send a message from another device at 3 a.m.
+
 ## Auth and user identity
 
 There is no account system. The login is still the single shared password from
@@ -506,6 +535,8 @@ lib/
   db/index.ts           Postgres client
 colab/
   greenroom-gpu.ipynb   runs the model on a Colab GPU behind a tunnel
+scripts/
+  overnight.sh          blocks suspend/lid-suspend for an overnight session
 drizzle/                committed SQL migrations and journal
 middleware.ts           redirects unauthenticated requests
 ```
