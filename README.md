@@ -574,6 +574,7 @@ colab/
   greenroom-gpu.ipynb   runs the model on a Colab GPU behind a tunnel
 scripts/
   start-ai.sh           checks the tunnel, pins CPU performance, starts the model
+  screen-off.sh         turns the panel off without stopping anything
   overnight.sh          blocks suspend/lid-suspend for an overnight session
   point-model.sh        rewrites LLM_BASE_URL and restarts the app
 drizzle/                committed SQL migrations and journal
