@@ -5,6 +5,7 @@ Generated from the working tree. Chat core: chat list, fullscreen mobile chat, m
 ## File tree
 
 - `.env.example`
+- `colab/greenroom-gpu.ipynb`
 - `README.md`
 - `app/(app)/characters/[id]/page.tsx`
 - `app/(app)/chats/page.tsx`
@@ -382,6 +383,48 @@ llama-server \
 - The model is abliterated, so there is no separate moderation pass adding
   latency. Scene drift is an instruction-following limit.
 
+## Running the model on a Colab GPU
+
+A Google AI Pro plan includes 200 Colab compute units a month and access to the
+premium accelerators that the app spawns. `colab/greenroom-gpu.ipynb` downloads
+the prebuilt CUDA build of llama.cpp and the same Q4_K_M weights, starts the
+server on the GPU, and opens a temporary `trycloudflare.com` tunnel. The last
+cell prints the two lines to paste into `.env.local`:
+
+```text
+LLM_BASE_URL=https://<random>.trycloudflare.com/v1
+LLM_API_KEY=Iroha!!
+```
+
+Then restart the app. The app already retries a dropped connection and the
+`--api-key` keeps the public tunnel from being used by anyone else.
+
+Pick hardware by compute-unit cost, not by raw speed:
+
+| GPU | Units/hour | Hours from 200 units | 8B Q4 replies |
+| --- | ---: | ---: | --- |
+| T4 16 GB | ~1.2 | ~168 | ~30-40 tok/s |
+| L4 24 GB | ~1.9 | ~103 | ~40-60 tok/s |
+| A100 40 GB | ~5.4 | ~37 | ~150 tok/s |
+
+An L4 is the best fit for an 8B. A 100-token reply is about 2 seconds even on an
+A100, so the bottleneck becomes the network round trip, not the model.
+
+Three limits matter:
+
+- **Google AI Pro has no background execution.** The runtime is deleted when you
+  close the tab or stop interacting. The notebook's final cell loops forever so
+  the session is not considered idle; keep the tab open while you chat and stop
+  the session when you are done.
+- **Units burn while the VM is assigned**, idle or not. Leaving an L4 allocated
+  24/7 uses about 46 units a day, so a 200-unit balance lasts about four days.
+  Start it when you want to chat, not at boot.
+- **The tunnel URL changes every session.** Update `LLM_BASE_URL` and restart.
+
+This is not a replacement for an always-on host. It is the cheapest way to get
+GPU-speed replies without owning a GPU; for a permanent endpoint use a rented
+GPU pod or the homelab.
+
 ## Auth and user identity
 
 There is no account system. The login is still the single shared password from
@@ -546,6 +589,8 @@ lib/
   roleplay.ts           prompt rules, stop sequences, token estimate, trimmer
   db/schema.ts          Drizzle schema
   db/index.ts           Postgres client
+colab/
+  greenroom-gpu.ipynb   runs the model on a Colab GPU behind a tunnel
 drizzle/                committed SQL migrations and journal
 middleware.ts           redirects unauthenticated requests
 ```
@@ -3957,4 +4002,166 @@ describe("userSettingsInputSchema", () => {
     expect(result.success).toBe(false);
   });
 });
+````
+
+### `colab/greenroom-gpu.ipynb`
+
+````json
+// path: colab/greenroom-gpu.ipynb
+{
+  "cells": [
+    {
+      "cell_type": "markdown",
+      "metadata": {},
+      "source": [
+        "# Greenroom on a Colab GPU\n",
+        "\n",
+        "Runs the same `Llama-3.1-8B-Stheno-v3.4-Q4_K_M` model on a Colab GPU and\n",
+        "exposes it through a temporary `trycloudflare.com` tunnel. Point\n",
+        "`LLM_BASE_URL` in the app's `.env.local` at the printed URL and restart the\n",
+        "app.\n",
+        "\n",
+        "**Pick the GPU under `Runtime > Change runtime type`.** On a Google AI Pro\n",
+        "plan the 200 monthly compute units buy roughly:\n",
+        "\n",
+        "| GPU | Units/hour | Hours/month | 8B Q4 speed |\n",
+        "| --- | ---: | ---: | ---: |\n",
+        "| T4 16 GB | ~1.2 | ~168 | ~30-40 tok/s |\n",
+        "| L4 24 GB | ~1.9 | ~103 | ~40-60 tok/s |\n",
+        "| A100 40 GB | ~5.4 | ~37 | ~150 tok/s |\n",
+        "\n",
+        "L4 is the sweet spot for an 8B. A100 is worth it only if you also want a\n",
+        "larger model. Units burn while the VM is assigned, even when idle, and\n",
+        "**Google AI Pro does not include background execution**: the runtime is\n",
+        "deleted once you stop interacting or close the tab. Keep the tab open while\n",
+        "you chat, and stop the session when you are done.\n",
+        "\n",
+        "Run the cells in order. The last cell keeps running on purpose so Colab does\n",
+        "not treat the runtime as idle."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {},
+      "outputs": [],
+      "source": [
+        "# Check the GPU and fetch the prebuilt CUDA build of llama.cpp.\n",
+        "!nvidia-smi --query-gpu=name,memory.total --format=csv\n",
+        "\n",
+        "VERSION = \"b13098\"\n",
+        "!wget -q -O /content/llama.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/{VERSION}/llama-{VERSION}-bin-ubuntu-cuda-12.8-x64.tar.gz\n",
+        "!wget -q -O /content/cudart.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/{VERSION}/cudart-llama-{VERSION}-bin-ubuntu-cuda-12.8-x64.tar.gz\n",
+        "!tar -xzf /content/llama.tar.gz -C /content\n",
+        "!tar -xzf /content/cudart.tar.gz -C /content\n",
+        "!cp /content/cudart-llama-{VERSION}-bin-ubuntu-cuda-12.8-x64/lib*.so.12 /content/llama-{VERSION}/\n",
+        "!ln -sfn /content/llama-{VERSION} /content/llama\n",
+        "!LD_LIBRARY_PATH=/content/llama /content/llama/llama-server --version"
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {},
+      "outputs": [],
+      "source": [
+        "# Download the same Q4_K_M weights the laptop uses (4.92 GB).\n",
+        "!pip install -q \"huggingface_hub[cli]\"\n",
+        "!huggingface-cli download bartowski/Llama-3.1-8B-Stheno-v3.4-GGUF \\\n",
+        "  --include \"Llama-3.1-8B-Stheno-v3.4-Q4_K_M.gguf\" \\\n",
+        "  --local-dir /content/model"
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {},
+      "outputs": [],
+      "source": [
+        "# cloudflared gives an HTTPS URL without opening an inbound port.\n",
+        "!wget -q -O /content/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64\n",
+        "!chmod +x /content/cloudflared"
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {},
+      "outputs": [],
+      "source": [
+        "# Start the server and the tunnel, print the .env lines, then keep the cell\n",
+        "# running so Colab does not idle out the runtime.\n",
+        "import os, pathlib, re, subprocess, time\n",
+        "\n",
+        "KEY = \"Iroha!!\"\n",
+        "MODEL = \"/content/model/Llama-3.1-8B-Stheno-v3.4-Q4_K_M.gguf\"\n",
+        "env = {**os.environ, \"LD_LIBRARY_PATH\": \"/content/llama\"}\n",
+        "\n",
+        "server_log = open(\"/content/llama-server.log\", \"w\")\n",
+        "subprocess.Popen(\n",
+        "    [\n",
+        "        \"/content/llama/llama-server\",\n",
+        "        \"-m\", MODEL,\n",
+        "        \"--host\", \"127.0.0.1\",\n",
+        "        \"--port\", \"5001\",\n",
+        "        \"--api-key\", KEY,\n",
+        "        \"-ngl\", \"99\",\n",
+        "        \"-c\", \"4096\",\n",
+        "        \"-fa\",\n",
+        "        \"--no-webui\",\n",
+        "    ],\n",
+        "    stdout=server_log,\n",
+        "    stderr=subprocess.STDOUT,\n",
+        "    env=env,\n",
+        ")\n",
+        "\n",
+        "pathlib.Path(\"/content/tunnel.log\").write_text(\"\")\n",
+        "subprocess.Popen(\n",
+        "    [\n",
+        "        \"/content/cloudflared\", \"tunnel\",\n",
+        "        \"--url\", \"http://127.0.0.1:5001\",\n",
+        "        \"--no-autoupdate\",\n",
+        "        \"--logfile\", \"/content/tunnel.log\",\n",
+        "        \"--loglevel\", \"info\",\n",
+        "    ],\n",
+        "    stdout=subprocess.DEVNULL,\n",
+        "    stderr=subprocess.DEVNULL,\n",
+        ")\n",
+        "\n",
+        "url = None\n",
+        "for _ in range(60):\n",
+        "    time.sleep(2)\n",
+        "    match = re.search(r\"https://[a-z0-9-]+\\.trycloudflare\\.com\", pathlib.Path(\"/content/tunnel.log\").read_text())\n",
+        "    if match:\n",
+        "        url = match.group(0)\n",
+        "        break\n",
+        "\n",
+        "if url:\n",
+        "    print(\"\\nPaste these two lines into .env.local, then restart the app:\\n\")\n",
+        "    print(f\"LLM_BASE_URL={url}/v1\")\n",
+        "    print(f\"LLM_API_KEY={KEY}\\n\")\n",
+        "else:\n",
+        "    print(\"No tunnel URL yet; open /content/tunnel.log and search for trycloudflare.com.\")\n",
+        "\n",
+        "while True:\n",
+        "    time.sleep(60)\n",
+        "    print(time.strftime(\"%H:%M:%S\"), \"server alive\", flush=True)"
+      ]
+    }
+  ],
+  "metadata": {
+    "kernelspec": {
+      "display_name": "Python 3",
+      "name": "python3"
+    },
+    "language_info": {
+      "name": "python"
+    },
+    "colab": {
+      "provenance": []
+    }
+  },
+  "nbformat": 4,
+  "nbformat_minor": 5
+}
 ````

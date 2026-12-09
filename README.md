@@ -298,6 +298,48 @@ llama-server \
 - The model is abliterated, so there is no separate moderation pass adding
   latency. Scene drift is an instruction-following limit.
 
+## Running the model on a Colab GPU
+
+A Google AI Pro plan includes 200 Colab compute units a month and access to the
+premium accelerators that the app spawns. `colab/greenroom-gpu.ipynb` downloads
+the prebuilt CUDA build of llama.cpp and the same Q4_K_M weights, starts the
+server on the GPU, and opens a temporary `trycloudflare.com` tunnel. The last
+cell prints the two lines to paste into `.env.local`:
+
+```text
+LLM_BASE_URL=https://<random>.trycloudflare.com/v1
+LLM_API_KEY=Iroha!!
+```
+
+Then restart the app. The app already retries a dropped connection and the
+`--api-key` keeps the public tunnel from being used by anyone else.
+
+Pick hardware by compute-unit cost, not by raw speed:
+
+| GPU | Units/hour | Hours from 200 units | 8B Q4 replies |
+| --- | ---: | ---: | --- |
+| T4 16 GB | ~1.2 | ~168 | ~30-40 tok/s |
+| L4 24 GB | ~1.9 | ~103 | ~40-60 tok/s |
+| A100 40 GB | ~5.4 | ~37 | ~150 tok/s |
+
+An L4 is the best fit for an 8B. A 100-token reply is about 2 seconds even on an
+A100, so the bottleneck becomes the network round trip, not the model.
+
+Three limits matter:
+
+- **Google AI Pro has no background execution.** The runtime is deleted when you
+  close the tab or stop interacting. The notebook's final cell loops forever so
+  the session is not considered idle; keep the tab open while you chat and stop
+  the session when you are done.
+- **Units burn while the VM is assigned**, idle or not. Leaving an L4 allocated
+  24/7 uses about 46 units a day, so a 200-unit balance lasts about four days.
+  Start it when you want to chat, not at boot.
+- **The tunnel URL changes every session.** Update `LLM_BASE_URL` and restart.
+
+This is not a replacement for an always-on host. It is the cheapest way to get
+GPU-speed replies without owning a GPU; for a permanent endpoint use a rented
+GPU pod or the homelab.
+
 ## Auth and user identity
 
 There is no account system. The login is still the single shared password from
@@ -462,6 +504,8 @@ lib/
   roleplay.ts           prompt rules, stop sequences, token estimate, trimmer
   db/schema.ts          Drizzle schema
   db/index.ts           Postgres client
+colab/
+  greenroom-gpu.ipynb   runs the model on a Colab GPU behind a tunnel
 drizzle/                committed SQL migrations and journal
 middleware.ts           redirects unauthenticated requests
 ```
