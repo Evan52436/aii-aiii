@@ -371,12 +371,13 @@ MODEL=/path/to/stheno.gguf scripts/start-ai.sh
 2. **CPU.** Switches `tuned` to `throughput-performance` and the cpufreq
    governor to `performance` if either slipped. Needs sudo only when it changes
    something, and warns if the laptop is on battery.
-3. **Model.** Starts `~/.local/llama-cpp/start-server.sh` unless something is
-   already answering on `:5001`, waits for `/v1/models`, then fetches the
-   public URL to prove the whole path works.
+3. **Model.** Starts `~/.local/llama-cpp/start-server.sh` with Stheno unless the
+   same model is already answering on `:5001`. A different model is stopped and
+   replaced, so switching between Stheno and the 4B is one command. Then it
+   fetches the public URL to prove the whole path works.
 
-`PORT`, `HOST`, `CTX`, `THREADS`, `MODEL`, `PUBLIC_URL` and `MODEL_LOG` are
-environment overrides; the defaults match the local CPU setup.
+`PORT`, `HOST`, `CTX`, `THREADS`, `MODEL`, `RESTART`, `PUBLIC_URL` and
+`MODEL_LOG` are environment overrides; the defaults match the local CPU setup.
 
 ## Keeping the laptop awake overnight
 

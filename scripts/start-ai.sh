@@ -3,11 +3,12 @@
 # performance, then the model server.
 #
 #   scripts/start-ai.sh
+#   RESTART=1 scripts/start-ai.sh              # restart even if the same model runs
 #   MODEL=/path/to/other.gguf scripts/start-ai.sh
 #   CTX=8192 THREADS=10 scripts/start-ai.sh
 #
-# Safe to run repeatedly: a healthy tunnel is left alone and a server already
-# answering on the port is not started twice.
+# If a server is already up with a different model, it is stopped and replaced.
+# Re-running with the same model is a no-op.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -16,7 +17,7 @@ PORT="${PORT:-5001}"
 HOST="${HOST:-127.0.0.1}"
 CTX="${CTX:-4096}"
 THREADS="${THREADS:-8}"
-MODEL="${MODEL:-/run/media/chargerleptop/Windows-SSD/Users/chargerleptop/Documents/1LINUXDOWNLOAD/gemma-3-4b-it-abliterated.q4_k_m.gguf}"
+MODEL="${MODEL:-/run/media/chargerleptop/Windows-SSD/Users/chargerleptop/Documents/1LINUXDOWNLOAD/Llama-3.1-8B-Stheno-v3.4-Q4_K_M.gguf}"
 
 CONTAINER="${CLOUDFLARED_CONTAINER:-cloudflared}"
 COMPOSE="${CLOUDFLARED_COMPOSE:-$HOME/cf/docker-compose.yaml}"
@@ -117,11 +118,41 @@ up() {
     "http://$HOST:$PORT/v1/models" >/dev/null 2>&1
 }
 
-if up; then
-  say model "already serving on $HOST:$PORT"
+running_model() {
+  curl -fsS -m 2 -H "authorization: Bearer $KEY" \
+    "http://$HOST:$PORT/props" 2>/dev/null \
+    | python3 -c 'import sys,json;print(json.load(sys.stdin).get("model_path",""))' 2>/dev/null || true
+}
+
+stop_model() {
+  pkill -f "llama-server.*--port $PORT" 2>/dev/null || true
+  for _ in $(seq 1 15); do
+    pgrep -f "llama-server.*--port $PORT" >/dev/null || return 0
+    sleep 1
+  done
+  pkill -KILL -f "llama-server.*--port $PORT" 2>/dev/null || true
+  sleep 1
+}
+
+port_busy() {
+  ss -ltnH 2>/dev/null | awk '{print $4}' | grep -q ":$PORT$"
+}
+
+current="$(running_model)"
+if up && [[ "${RESTART:-0}" != "1" ]] \
+   && [[ "$(realpath -m "${current:-/nonexistent}")" == "$(realpath -m "$MODEL")" ]]; then
+  say model "already serving $(basename "$MODEL") on $HOST:$PORT"
 else
   [[ -x "$SERVER" ]] || die "$SERVER not found"
   [[ -f "$MODEL" ]] || die "model not found: $MODEL"
+
+  if up; then
+    say model "replacing $(basename "${current:-unknown model}")"
+    stop_model
+  fi
+  if port_busy; then
+    die "port $PORT is held by something that is not a llama-server"
+  fi
 
   say model "starting $(basename "$MODEL")"
   mkdir -p "$(dirname "$MODEL_LOG")"
