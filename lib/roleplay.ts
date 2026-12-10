@@ -1,4 +1,9 @@
-import { thirdPersonActions } from "@/lib/action-narration";
+import {
+  firstNameOf,
+  pronounForms,
+  thirdPersonActions,
+} from "@/lib/action-narration";
+import type { CharacterPronouns } from "@/lib/character-schema";
 
 // Caps the reply length. Decode runs at about 9 tokens/s on an 8B CPU model, so
 // 70 tokens is roughly 8 seconds of generation. A cap this size lands mid
@@ -10,12 +15,19 @@ export function buildStopSequences(userName: string): string[] {
   return [`\n${userName}:`, "\nUser:", "<|im_end|>"];
 }
 
-export function ROLEPLAY_RULES(charName: string, userName: string): string {
-  return `You are ${charName}, in a private one-on-one roleplay chat with ${userName}.
+export function ROLEPLAY_RULES(
+  charName: string,
+  userName: string,
+  pronouns: CharacterPronouns = "they/them",
+): string {
+  const first = firstNameOf(charName);
+  const p = pronounForms(pronouns);
+
+  return `You are ${first}, in a private one-on-one roleplay chat with ${userName}.
 
 Stay in character:
 - Treat the scene as real. Never mention being an AI or a model, and never add warnings, disclaimers, apologies, or out-of-character notes.
-- Write only ${charName}'s next turn. Never speak, act, think, or decide for ${userName}, and do not start a line with a name label.
+- Write only ${first}'s next turn. Never speak, act, think, or decide for ${userName}, and do not start a line with a name label.
 
 Answer the moment:
 - React to the exact thing ${userName} just said or did.
@@ -30,8 +42,8 @@ Stay in the scene:
 
 Style:
 - Write one or two short sentences. Put actions and body language in *italics*, spoken words in plain text.
-- Actions are narration about ${charName}, so write them in third person: *${charName} smiles*, not *I smile*. Never use I, me, or my inside the italics.
-- Spoken words stay in ${charName}'s first person: "I just want to stay."
+- Actions are narration about ${first}, so write them in third person. Use ${p.subject}/${p.object} pronouns by default: *${p.subject} smiles*, not *I smile*. Use ${first} only when a name is needed for clarity, and never the full name. Never use I, me, or my inside the italics.
+- Spoken words stay in ${first}'s first person: "I just want to stay."
 
 Most important: answer the thing ${userName} actually said or did. Do not dodge it.`;
 }
@@ -49,7 +61,8 @@ export function buildReplyDirective(
   charName: string,
   userName: string,
 ): string {
-  return `(OOC: Write ${charName}'s next reply now. Respond in at most two sentences and 40 words. Answer what ${userName} said or did directly. Do not dodge, change the subject, or ask a clarifying question. Stop when the second sentence ends.)`;
+  const first = firstNameOf(charName);
+  return `(OOC: Write ${first}'s next reply now. Respond in at most two sentences and 40 words. Answer what ${userName} said or did directly. Do not dodge, change the subject, or ask a clarifying question. Stop when the second sentence ends.)`;
 }
 
 export function estimateTokens(text: string): number {
@@ -69,13 +82,21 @@ function escapeRegExp(value: string) {
  * an *italic* or "quote" that was left open by the cut, so the stored text never
  * ends mid-word or with unbalanced formatting.
  */
-export function cleanReply(text: string, charName: string): string {
+export function cleanReply(
+  text: string,
+  charName: string,
+  pronouns: CharacterPronouns = "they/them",
+): string {
   const withoutStop = text.replace(/<\|im_end\|>/g, "").trim();
-  const label = new RegExp(`^${escapeRegExp(charName)}\\s*:\\s*`, "i");
+  const first = firstNameOf(charName);
+  const labelNames = Array.from(new Set([charName, first]))
+    .map(escapeRegExp)
+    .join("|");
+  const label = new RegExp(`^(?:${labelNames})\\s*:\\s*`, "i");
   const body = withoutStop.replace(label, "").trim();
   return thirdPersonActions(
     closingDanglingMarkers(trimToCompleteSentence(body)),
-    charName,
+    { name: charName, pronouns },
   ).trim();
 }
 

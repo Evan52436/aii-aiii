@@ -47,12 +47,21 @@ const tagsSchema = z.preprocess(
     .max(8, "Use up to 8 tags."),
 );
 
+export const characterPronounsSchema = z.enum([
+  "she/her",
+  "he/him",
+  "they/them",
+]);
+
+export type CharacterPronouns = z.infer<typeof characterPronounsSchema>;
+
 export const characterInputSchema = z.object({
   name: z
     .string()
     .trim()
     .min(1, "Name is required.")
     .max(80, "Name must be 80 characters or fewer."),
+  pronouns: characterPronounsSchema.default("they/them"),
   tagline: z
     .string()
     .trim()

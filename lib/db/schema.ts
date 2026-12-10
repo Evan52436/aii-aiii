@@ -31,6 +31,8 @@ export const characters = pgTable("characters", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: uuid("user_id").notNull(),
   name: text("name").notNull(),
+  // Pronoun set used for italic action narration: she/her, he/him, they/them.
+  pronouns: text("pronouns").notNull().default("they/them"),
   tagline: text("tagline").notNull().default(""),
   description: text("description").notNull().default(""),
   persona: text("persona").notNull().default(""),

@@ -14,6 +14,7 @@ import { useToast } from "@/components/ui/toast";
 import {
   characterInputSchema,
   toFieldErrors,
+  type CharacterPronouns,
   type CharacterVisibility,
 } from "@/lib/character-schema";
 import type { CharacterDto } from "@/lib/characters";
@@ -21,6 +22,7 @@ import { estimateTokens } from "@/lib/roleplay";
 
 type FormValues = {
   name: string;
+  pronouns: CharacterPronouns;
   tagline: string;
   description: string;
   persona: string;
@@ -34,6 +36,7 @@ type FormValues = {
 function initialValues(initial?: CharacterDto): FormValues {
   return {
     name: initial?.name ?? "",
+    pronouns: initial?.pronouns ?? "they/them",
     tagline: initial?.tagline ?? "",
     description: initial?.description ?? "",
     persona: initial?.persona ?? "",
@@ -143,6 +146,7 @@ export function CharacterForm({
 
     const parsed = characterInputSchema.safeParse({
       name: values.name,
+      pronouns: values.pronouns,
       tagline: values.tagline,
       description: values.description,
       persona: values.persona,
@@ -238,6 +242,35 @@ export function CharacterForm({
               aria-describedby={describedBy("name", fieldErrors.name)}
               placeholder="Mara Vale"
             />
+          </Field>
+
+          <Field
+            id="pronouns"
+            label="Pronouns"
+            error={fieldErrors.pronouns}
+            hint="Used for narration in italic actions. The character still speaks in first person."
+          >
+            <select
+              id="pronouns"
+              value={values.pronouns}
+              onChange={(event) =>
+                updateValue(
+                  "pronouns",
+                  event.target.value as CharacterPronouns,
+                )
+              }
+              aria-invalid={fieldErrors.pronouns ? true : undefined}
+              aria-describedby={describedBy(
+                "pronouns",
+                fieldErrors.pronouns,
+                "hint",
+              )}
+              className="h-11 w-full rounded-xl border border-neutral-800 bg-neutral-900 px-3 text-sm text-neutral-100"
+            >
+              <option value="she/her">She / her</option>
+              <option value="he/him">He / him</option>
+              <option value="they/them">They / them</option>
+            </select>
           </Field>
 
           <Field

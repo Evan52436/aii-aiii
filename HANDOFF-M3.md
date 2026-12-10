@@ -1,6 +1,6 @@
 # Greenroom - Milestone 3 handoff
 
-Generated from the working tree. Chat core: chat list, fullscreen mobile chat, message persistence, prompt assembly, direct-answer prompt guard, stop sequences, non-streaming replies, *italic* roleplay rendering, and tests. Multiple personas with a default and a per-chat picker. Profile login, streaming, regenerate/swipes, import/export, and rate limiting remain out of scope.
+Generated from the working tree. Chat core: chat list, fullscreen mobile chat, message persistence, prompt assembly, direct-answer prompt guard, stop sequences, non-streaming replies, *italic* roleplay rendering, and tests. Multiple personas with a default and a per-chat picker, plus third-person action narration using per-character pronouns. Profile login, streaming, regenerate/swipes, import/export, and rate limiting remain out of scope.
 
 ## File tree
 
@@ -22,6 +22,7 @@ Generated from the working tree. Chat core: chat list, fullscreen mobile chat, m
 - `app/api/personas/[id]/route.ts`
 - `app/api/personas/[id]/default/route.ts`
 - `components/app-chrome.tsx`
+- `components/character-form.tsx`
 - `components/chat-persona-button.tsx`
 - `components/chat-view.tsx`
 - `components/persona-manager.tsx`
@@ -31,6 +32,8 @@ Generated from the working tree. Chat core: chat list, fullscreen mobile chat, m
 - `lib/action-narration.ts`
 - `lib/action-narration.test.ts`
 - `lib/auth.ts`
+- `lib/character-schema.ts`
+- `lib/characters.ts`
 - `lib/chat-prompt.ts`
 - `lib/chat-prompt.test.ts`
 - `lib/chat-schema.ts`
@@ -48,11 +51,12 @@ Generated from the working tree. Chat core: chat list, fullscreen mobile chat, m
 - `lib/user-profile.ts`
 - `lib/db/schema.ts`
 - `drizzle/0002_famous_forge.sql`
+- `drizzle/0003_character_pronouns.sql`
 - `scripts/overnight.sh`
 - `scripts/point-model.sh`
 - `vitest.config.mts`
 
-Migration `drizzle/0002_famous_forge.sql` adds the `personas` table, `chats.persona_id`, and `user_settings.default_persona_id`, backfills one persona per user from the old name/persona columns, assigns it to every existing chat, then drops those columns. `chats`, `messages`, and `user_settings` came from `0000_cuddly_killer_shrike.sql`; `users` is in `0001_happy_lockheed.sql`.
+Migration `drizzle/0002_famous_forge.sql` adds the `personas` table, `chats.persona_id`, and `user_settings.default_persona_id`, backfills one persona per user from the old name/persona columns, assigns it to every existing chat, then drops those columns. Migration `drizzle/0003_character_pronouns.sql` adds `characters.pronouns` and infers a starting pronoun set from existing character text. `chats`, `messages`, and `user_settings` came from `0000_cuddly_killer_shrike.sql`; `users` is in `0001_happy_lockheed.sql`.
 
 ## Full files
 
@@ -118,6 +122,8 @@ rate limiting arrive later.
 - `/characters/[id]` detail page with avatar, tagline, description, tags, and a
   Chat button that starts a conversation
 - `/characters/[id]/edit` edit form, reusing the create form
+- Per-character pronouns (she/her, he/him, they/them) used for italic action
+  narration, so actions read as *she smiles* instead of *I smile*
 - Duplicate character, delete with a custom confirmation modal, search by name,
   and tag filtering
 - Live persona token estimate (`chars / 4`), greeting length warning, and field
@@ -163,11 +169,13 @@ bun run dev
 Open http://localhost:3000. The first request redirects to `/login`. Enter the
 value you put in `APP_PASSWORD`.
 
-Run the migrations whenever the schema changes. Both migrations are committed
+Run the migrations whenever the schema changes. All migrations are committed
 under `drizzle/`:
 
 - `0000_cuddly_killer_shrike.sql` — characters, chats, messages, settings
 - `0001_happy_lockheed.sql` — users
+- `0002_famous_forge.sql` — personas, chat persona, default persona
+- `0003_character_pronouns.sql` — per-character pronouns for action narration
 
 Run `bun run db:generate` only after changing `lib/db/schema.ts`.
 
@@ -607,10 +615,14 @@ scene constraints in view.
 
 Actions wrapped in `*italics*` are narration, not speech. The rules ask for
 third person there, and `cleanReply` repairs first-person drift after the reply
-arrives: `*I take your hand*` becomes `*Mara takes your hand*`. Only italic
+arrives: `*I take your hand*` becomes `*she takes your hand*`. Only italic
 spans are touched; spoken text outside the asterisks keeps its normal first
-person (`"I just want to"`). The character name is used instead of she/he
-because the character record does not store a gender.
+person (`"I just want to"`). Each character stores a pronoun set, so the
+narration uses she/her, he/him, or they/them; it falls back to the first name
+when no pronoun is set. A name used as the subject or possessive becomes the
+pronoun (`*Iroha Natsume takes your hand*` becomes `*she takes your hand*`),
+and a name in object position is shortened to the first name, because "Iroha
+Natsume takes your hand" reads like a formal introduction.
 
 The newest user message also gets a hidden OOC note for the model only. It asks
 the character to answer the line directly instead of dodging, changing the
@@ -642,8 +654,8 @@ persona.
 
 - `users` was added in milestone 2. `getCurrentUserId()` inserts the row with
   `ON CONFLICT DO NOTHING`.
-- `characters` carries the persona, greeting, example dialogue, tags, avatar
-  URL, visibility, and timestamps.
+- `characters` carries the persona, pronouns, greeting, example dialogue, tags,
+  avatar URL, visibility, and timestamps.
 - `messages.parent_id` points at another message, and `is_active` marks the
   currently selected swipe. Both are in place for regenerate support.
 - `messages` also carries `user_id`. The column list in the original brief does
@@ -658,6 +670,8 @@ persona.
 - Migration `0002` backfills one persona per user from the old
   `user_settings.display_name` / `user_persona` columns, assigns it to every
   existing chat, and then drops those two columns.
+- Migration `0003` adds `characters.pronouns` and infers a starting pronoun set
+  from each character's existing tagline, description, and persona text.
 - Per-chat generation settings are not stored yet. `user_settings` holds the
   user defaults; the per-chat drawer arrives in milestone 4.
 - The migrations use `gen_random_uuid()`, available on Postgres 13 and newer,
@@ -1561,6 +1575,7 @@ export async function POST(request: Request, context: RouteContext) {
     const systemPrompt = buildSystemPrompt({
       character: {
         name: chat.character.name,
+        pronouns: chat.character.pronouns,
         tagline: chat.character.tagline,
         description: chat.character.description,
         persona: chat.character.persona,
@@ -1592,7 +1607,11 @@ export async function POST(request: Request, context: RouteContext) {
       stop: buildStopSequences(userName),
     });
 
-    const reply = cleanReply(rawReply, chat.character.name);
+    const reply = cleanReply(
+      rawReply,
+      chat.character.name,
+      chat.character.pronouns,
+    );
     if (!reply) {
       return NextResponse.json(
         { error: "The model returned an empty reply. Try again." },
@@ -1680,6 +1699,506 @@ export function AppChrome({ children }: { children: ReactNode }) {
 
       {fullscreen ? null : <MobileTabBar />}
     </div>
+  );
+}
+````
+
+### `components/character-form.tsx`
+
+````tsx
+// path: components/character-form.tsx
+"use client";
+
+import { AlertCircle, Loader2 } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState, type FormEvent, type ReactNode } from "react";
+
+import { Button, ButtonLink } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Tag } from "@/components/ui/tag";
+import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/components/ui/toast";
+import {
+  characterInputSchema,
+  toFieldErrors,
+  type CharacterPronouns,
+  type CharacterVisibility,
+} from "@/lib/character-schema";
+import type { CharacterDto } from "@/lib/characters";
+import { estimateTokens } from "@/lib/roleplay";
+
+type FormValues = {
+  name: string;
+  pronouns: CharacterPronouns;
+  tagline: string;
+  description: string;
+  persona: string;
+  greeting: string;
+  exampleDialogue: string;
+  avatarUrl: string;
+  tags: string;
+  visibility: CharacterVisibility;
+};
+
+function initialValues(initial?: CharacterDto): FormValues {
+  return {
+    name: initial?.name ?? "",
+    pronouns: initial?.pronouns ?? "they/them",
+    tagline: initial?.tagline ?? "",
+    description: initial?.description ?? "",
+    persona: initial?.persona ?? "",
+    greeting: initial?.greeting ?? "",
+    exampleDialogue: initial?.example_dialogue ?? "",
+    avatarUrl: initial?.avatar_url ?? "",
+    tags: initial?.tags.join(", ") ?? "",
+    visibility: initial?.visibility ?? "private",
+  };
+}
+
+function describedBy(id: string, error?: string, hint?: string) {
+  const ids: string[] = [];
+  if (hint) ids.push(`${id}-hint`);
+  if (error) ids.push(`${id}-error`);
+  return ids.length > 0 ? ids.join(" ") : undefined;
+}
+
+function countSentences(text: string) {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  const matches = trimmed.match(/[^.!?…]+[.!?…]+(?:["'”’*)]*)?/g);
+  return matches ? matches.length : 1;
+}
+
+function tagPreview(value: string) {
+  return Array.from(
+    new Set(
+      value
+        .split(",")
+        .map((tag) => tag.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ).slice(0, 8);
+}
+
+function Field({
+  id,
+  label,
+  hint,
+  error,
+  required,
+  children,
+}: {
+  id: string;
+  label: string;
+  hint?: ReactNode;
+  error?: string;
+  required?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <label htmlFor={id} className="text-sm font-medium text-neutral-200">
+          {label}
+          {required ? (
+            <span className="ml-1 text-neutral-500" aria-hidden="true">
+              *
+            </span>
+          ) : null}
+        </label>
+        {error ? (
+          <span id={`${id}-error`} className="text-xs text-neutral-300">
+            {error}
+          </span>
+        ) : null}
+      </div>
+      <div className="mt-1.5">{children}</div>
+      {hint ? (
+        <p id={`${id}-hint`} className="mt-1.5 text-xs leading-5 text-neutral-400">
+          {hint}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function CharacterForm({
+  mode,
+  initial,
+}: {
+  mode: "create" | "edit";
+  initial?: CharacterDto;
+}) {
+  const router = useRouter();
+  const toast = useToast();
+  const [values, setValues] = useState<FormValues>(() => initialValues(initial));
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [pending, setPending] = useState(false);
+
+  const personaTokens = estimateTokens(values.persona);
+  const greetingSentences = countSentences(values.greeting);
+  const previewTags = tagPreview(values.tags);
+  const hasErrors = Object.keys(fieldErrors).length > 0;
+
+  function updateValue<K extends keyof FormValues>(
+    key: K,
+    value: FormValues[K],
+  ) {
+    setValues((current) => ({ ...current, [key]: value }));
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setFieldErrors({});
+
+    const parsed = characterInputSchema.safeParse({
+      name: values.name,
+      pronouns: values.pronouns,
+      tagline: values.tagline,
+      description: values.description,
+      persona: values.persona,
+      greeting: values.greeting,
+      example_dialogue: values.exampleDialogue,
+      avatar_url: values.avatarUrl,
+      tags: values.tags,
+      visibility: values.visibility,
+    });
+
+    if (!parsed.success) {
+      const fields = toFieldErrors(parsed.error);
+      setFieldErrors(fields);
+      const firstField = Object.keys(fields)[0];
+      if (firstField) {
+        document.getElementById(firstField)?.focus();
+      }
+      toast.error(firstField ? fields[firstField] : "Check the highlighted fields.");
+      return;
+    }
+
+    setPending(true);
+
+    try {
+      const endpoint =
+        mode === "create"
+          ? "/api/characters"
+          : `/api/characters/${initial?.id ?? ""}`;
+      const response = await fetch(endpoint, {
+        method: mode === "create" ? "POST" : "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(parsed.data),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | {
+            character?: CharacterDto;
+            error?: string;
+            fields?: Record<string, string>;
+          }
+        | null;
+
+      if (!response.ok || !data?.character) {
+        if (data?.fields) {
+          setFieldErrors(data.fields);
+          const firstField = Object.keys(data.fields)[0];
+          if (firstField) {
+            document.getElementById(firstField)?.focus();
+          }
+        }
+        toast.error(data?.error ?? "Could not save the character.");
+        return;
+      }
+
+      toast.success(
+        mode === "create" ? "Character created." : "Character updated.",
+      );
+      router.push(`/characters/${data.character.id}`);
+      router.refresh();
+    } catch {
+      toast.error("The server did not answer. Try again.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} noValidate className="space-y-4">
+      {hasErrors ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-neutral-700 bg-neutral-800 px-3 py-2 text-sm text-neutral-200"
+        >
+          <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          Check the highlighted fields and try again.
+        </div>
+      ) : null}
+
+      <Card className="p-5 md:p-6">
+        <h2 className="font-serif text-xl text-neutral-100">Basics</h2>
+        <p className="mt-1 text-sm text-neutral-400">
+          The name and description people see when they meet this character.
+        </p>
+
+        <div className="mt-5 space-y-5">
+          <Field id="name" label="Name" error={fieldErrors.name} required>
+            <Input
+              id="name"
+              value={values.name}
+              onChange={(event) => updateValue("name", event.target.value)}
+              maxLength={80}
+              autoComplete="off"
+              aria-invalid={fieldErrors.name ? true : undefined}
+              aria-describedby={describedBy("name", fieldErrors.name)}
+              placeholder="Mara Vale"
+            />
+          </Field>
+
+          <Field
+            id="pronouns"
+            label="Pronouns"
+            error={fieldErrors.pronouns}
+            hint="Used for narration in italic actions. The character still speaks in first person."
+          >
+            <select
+              id="pronouns"
+              value={values.pronouns}
+              onChange={(event) =>
+                updateValue(
+                  "pronouns",
+                  event.target.value as CharacterPronouns,
+                )
+              }
+              aria-invalid={fieldErrors.pronouns ? true : undefined}
+              aria-describedby={describedBy(
+                "pronouns",
+                fieldErrors.pronouns,
+                "hint",
+              )}
+              className="h-11 w-full rounded-xl border border-neutral-800 bg-neutral-900 px-3 text-sm text-neutral-100"
+            >
+              <option value="she/her">She / her</option>
+              <option value="he/him">He / him</option>
+              <option value="they/them">They / them</option>
+            </select>
+          </Field>
+
+          <Field
+            id="tagline"
+            label="Tagline"
+            error={fieldErrors.tagline}
+            hint="One short line. Optional."
+          >
+            <Input
+              id="tagline"
+              value={values.tagline}
+              onChange={(event) => updateValue("tagline", event.target.value)}
+              maxLength={120}
+              aria-invalid={fieldErrors.tagline ? true : undefined}
+              aria-describedby={describedBy("tagline", fieldErrors.tagline, "hint")}
+              placeholder="A cartographer who maps places that do not exist."
+            />
+          </Field>
+
+          <Field
+            id="description"
+            label="Description"
+            error={fieldErrors.description}
+            hint="Shown on the character page. Optional."
+          >
+            <Textarea
+              id="description"
+              value={values.description}
+              onChange={(event) => updateValue("description", event.target.value)}
+              maxLength={1000}
+              rows={4}
+              aria-invalid={fieldErrors.description ? true : undefined}
+              aria-describedby={describedBy("description", fieldErrors.description, "hint")}
+              placeholder="A quiet traveler with a dry sense of humor."
+            />
+          </Field>
+        </div>
+      </Card>
+
+      <Card className="p-5 md:p-6">
+        <h2 className="font-serif text-xl text-neutral-100">Voice</h2>
+        <p className="mt-1 text-sm text-neutral-400">
+          The private instructions the model follows and the first thing it says.
+        </p>
+
+        <div className="mt-5 space-y-5">
+          <Field
+            id="persona"
+            label="Persona"
+            error={fieldErrors.persona}
+            required
+            hint="Describe personality, background and how they speak. Keep it focused."
+          >
+            <Textarea
+              id="persona"
+              value={values.persona}
+              onChange={(event) => updateValue("persona", event.target.value)}
+              maxLength={4000}
+              rows={8}
+              aria-invalid={fieldErrors.persona ? true : undefined}
+              aria-describedby={describedBy("persona", fieldErrors.persona, "hint")}
+              placeholder="Mara is patient and observant. She speaks in short, precise sentences, but softens when someone is lost."
+            />
+            <p className="mt-1.5 text-right text-xs text-neutral-400">
+              ≈ {personaTokens} tokens <span className="text-neutral-500">(chars / 4)</span>
+            </p>
+          </Field>
+
+          <Field
+            id="greeting"
+            label="Greeting"
+            error={fieldErrors.greeting}
+            hint="The first message in every chat. Keep it 2-4 sentences."
+          >
+            <Textarea
+              id="greeting"
+              value={values.greeting}
+              onChange={(event) => updateValue("greeting", event.target.value)}
+              maxLength={1000}
+              rows={5}
+              aria-invalid={fieldErrors.greeting ? true : undefined}
+              aria-describedby={describedBy("greeting", fieldErrors.greeting, "hint")}
+              placeholder="*She looks up from the map spread across the table.* You are late. Or early, depending on which road you took."
+            />
+            {greetingSentences > 4 ? (
+              <p className="mt-1.5 text-xs text-neutral-400">
+                This greeting is {greetingSentences} sentences. 2–4 is recommended.
+              </p>
+            ) : null}
+          </Field>
+
+          <Field
+            id="example_dialogue"
+            label="Example dialogue"
+            error={fieldErrors.example_dialogue}
+            hint={
+              <>
+                Write short examples (2-4 sentences each). The AI copies their
+                length and style. Use the format <code>{"{{user}}: ..."}</code> /{" "}
+                <code>{"{{char}}: ..."}</code>.
+              </>
+            }
+          >
+            <Textarea
+              id="example_dialogue"
+              value={values.exampleDialogue}
+              onChange={(event) =>
+                updateValue("exampleDialogue", event.target.value)
+              }
+              maxLength={3000}
+              rows={7}
+              aria-invalid={fieldErrors.example_dialogue ? true : undefined}
+              aria-describedby={describedBy("example_dialogue", fieldErrors.example_dialogue, "hint")}
+              placeholder={`{{user}}: I didn't expect to see you here.\n{{char}}: *She glances up, a little surprised.* Neither did I. You're early.`}
+            />
+          </Field>
+        </div>
+      </Card>
+
+      <Card className="p-5 md:p-6">
+        <h2 className="font-serif text-xl text-neutral-100">Presentation</h2>
+        <p className="mt-1 text-sm text-neutral-400">
+          Optional details for the character card.
+        </p>
+
+        <div className="mt-5 space-y-5">
+          <Field
+            id="avatar_url"
+            label="Avatar URL"
+            error={fieldErrors.avatar_url}
+            hint="Paste an https:// image URL. File uploads are not available yet."
+          >
+            <Input
+              id="avatar_url"
+              type="url"
+              value={values.avatarUrl}
+              onChange={(event) => updateValue("avatarUrl", event.target.value)}
+              aria-invalid={fieldErrors.avatar_url ? true : undefined}
+              aria-describedby={describedBy("avatar_url", fieldErrors.avatar_url, "hint")}
+              placeholder="https://example.com/mara.jpg"
+            />
+          </Field>
+
+          <Field
+            id="tags"
+            label="Tags"
+            error={fieldErrors.tags}
+            hint="Comma separated, up to 8. Tags are saved lowercase."
+          >
+            <Input
+              id="tags"
+              value={values.tags}
+              onChange={(event) => updateValue("tags", event.target.value)}
+              aria-invalid={fieldErrors.tags ? true : undefined}
+              aria-describedby={describedBy("tags", fieldErrors.tags, "hint")}
+              placeholder="mystery, slow burn, traveler"
+            />
+            {previewTags.length > 0 ? (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {previewTags.map((tag) => (
+                  <Tag key={tag}>{tag}</Tag>
+                ))}
+              </div>
+            ) : null}
+          </Field>
+
+          <Field
+            id="visibility"
+            label="Visibility"
+            error={fieldErrors.visibility}
+            hint="Public characters appear in Discover. Private ones only appear in My Characters."
+          >
+            <select
+              id="visibility"
+              value={values.visibility}
+              onChange={(event) =>
+                updateValue(
+                  "visibility",
+                  event.target.value as CharacterVisibility,
+                )
+              }
+              aria-invalid={fieldErrors.visibility ? true : undefined}
+              aria-describedby={describedBy("visibility", fieldErrors.visibility, "hint")}
+              className="h-11 w-full rounded-xl border border-neutral-800 bg-neutral-900 px-3 text-sm text-neutral-100"
+            >
+              <option value="private">Private</option>
+              <option value="public">Public</option>
+            </select>
+          </Field>
+        </div>
+      </Card>
+
+      <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
+        <ButtonLink
+          href={initial ? `/characters/${initial.id}` : "/characters"}
+          variant="secondary"
+        >
+          Cancel
+        </ButtonLink>
+        <Button type="submit" disabled={pending}>
+          {pending ? (
+            <>
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              Saving
+            </>
+          ) : mode === "create" ? (
+            "Create character"
+          ) : (
+            "Save changes"
+          )}
+        </Button>
+      </div>
+
+      <p className="text-right text-xs text-neutral-500">
+        <Link href="/characters" className="hover:text-neutral-300">
+          Back to My Characters
+        </Link>
+      </p>
+    </form>
   );
 }
 ````
@@ -2313,6 +2832,26 @@ export function Avatar({
 }
 ````
 
+### `drizzle/0003_character_pronouns.sql`
+
+````sql
+-- path: drizzle/0003_character_pronouns.sql
+ALTER TABLE "characters" ADD COLUMN "pronouns" text DEFAULT 'they/them' NOT NULL;--> statement-breakpoint
+-- No pronoun field existed before, so infer a starting value from the text the
+-- character already has. Anything ambiguous stays neutral and can be changed in
+-- the character editor.
+UPDATE "characters"
+SET "pronouns" = CASE
+	WHEN lower(coalesce("tagline", '') || ' ' || coalesce("description", '') || ' ' || coalesce("persona", '')) ~ '(^|[^a-z])(she|her|hers|girl|woman|female|lady)([^a-z]|$)'
+		AND lower(coalesce("tagline", '') || ' ' || coalesce("description", '') || ' ' || coalesce("persona", '')) !~ '(^|[^a-z])(he|him|his|boy|man|male)([^a-z]|$)'
+		THEN 'she/her'
+	WHEN lower(coalesce("tagline", '') || ' ' || coalesce("description", '') || ' ' || coalesce("persona", '')) ~ '(^|[^a-z])(he|him|his|boy|man|male)([^a-z]|$)'
+		AND lower(coalesce("tagline", '') || ' ' || coalesce("description", '') || ' ' || coalesce("persona", '')) !~ '(^|[^a-z])(she|her|hers|girl|woman|female|lady)([^a-z]|$)'
+		THEN 'he/him'
+	ELSE 'they/them'
+END;
+````
+
 ### `lib/auth.ts`
 
 ````ts
@@ -2359,6 +2898,215 @@ export async function getCurrentUserId(): Promise<string> {
 }
 ````
 
+### `lib/character-schema.ts`
+
+````ts
+// path: lib/character-schema.ts
+import { z } from "zod";
+
+const emptyStringToUndefined = (value: unknown) => {
+  if (typeof value === "string" && value.trim() === "") {
+    return undefined;
+  }
+  return value;
+};
+
+const optionalHttpUrl = z.preprocess(
+  emptyStringToUndefined,
+  z
+    .string()
+    .trim()
+    .url("Enter a valid URL.")
+    .refine(
+      (value) => /^https?:\/\//i.test(value),
+      "Use an http:// or https:// URL.",
+    )
+    .optional(),
+);
+
+function normalizeTags(value: unknown) {
+  const raw =
+    typeof value === "string" ? value.split(",") : Array.isArray(value) ? value : value;
+
+  if (!Array.isArray(raw)) {
+    return raw;
+  }
+
+  const cleaned = raw
+    .filter((tag): tag is string => typeof tag === "string")
+    .map((tag) => tag.trim().toLowerCase())
+    .filter(Boolean);
+
+  return Array.from(new Set(cleaned));
+}
+
+const tagsSchema = z.preprocess(
+  normalizeTags,
+  z
+    .array(
+      z
+        .string()
+        .max(24, "Each tag must be 24 characters or fewer."),
+    )
+    .max(8, "Use up to 8 tags."),
+);
+
+export const characterPronounsSchema = z.enum([
+  "she/her",
+  "he/him",
+  "they/them",
+]);
+
+export type CharacterPronouns = z.infer<typeof characterPronounsSchema>;
+
+export const characterInputSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "Name is required.")
+    .max(80, "Name must be 80 characters or fewer."),
+  pronouns: characterPronounsSchema.default("they/them"),
+  tagline: z
+    .string()
+    .trim()
+    .max(120, "Tagline must be 120 characters or fewer.")
+    .default(""),
+  description: z
+    .string()
+    .trim()
+    .max(1000, "Description must be 1000 characters or fewer.")
+    .default(""),
+  persona: z
+    .string()
+    .trim()
+    .min(1, "Persona is required.")
+    .max(4000, "Persona must be 4000 characters or fewer."),
+  greeting: z
+    .string()
+    .trim()
+    .max(1000, "Greeting must be 1000 characters or fewer.")
+    .default(""),
+  example_dialogue: z
+    .string()
+    .trim()
+    .max(3000, "Example dialogue must be 3000 characters or fewer.")
+    .default(""),
+  avatar_url: optionalHttpUrl,
+  tags: tagsSchema.default([]),
+  visibility: z.enum(["private", "public"]).default("private"),
+});
+
+export type CharacterInput = z.infer<typeof characterInputSchema>;
+export type CharacterVisibility = CharacterInput["visibility"];
+
+const uuidSchema = z.string().uuid();
+
+export function isUuid(value: string) {
+  return uuidSchema.safeParse(value).success;
+}
+
+export function toFieldErrors(error: z.ZodError) {
+  const fields: Record<string, string> = {};
+
+  for (const issue of error.issues) {
+    const key = issue.path[0];
+    if (typeof key === "string" && !fields[key]) {
+      fields[key] = issue.message;
+    }
+  }
+
+  return fields;
+}
+````
+
+### `lib/characters.ts`
+
+````ts
+// path: lib/characters.ts
+import {
+  characterPronounsSchema,
+  type CharacterInput,
+  type CharacterPronouns,
+  type CharacterVisibility,
+} from "@/lib/character-schema";
+
+export type CharacterDto = {
+  id: string;
+  name: string;
+  pronouns: CharacterPronouns;
+  tagline: string;
+  description: string;
+  persona: string;
+  greeting: string;
+  example_dialogue: string;
+  avatar_url: string | null;
+  tags: string[];
+  visibility: CharacterVisibility;
+  created_at: string;
+  updated_at: string;
+  is_owner: boolean;
+};
+
+export type CharacterRow = {
+  id: string;
+  userId: string;
+  name: string;
+  pronouns: string;
+  tagline: string;
+  description: string;
+  persona: string;
+  greeting: string;
+  exampleDialogue: string;
+  avatarUrl: string | null;
+  tags: string[];
+  visibility: CharacterVisibility;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export function toCharacterDto(
+  row: CharacterRow,
+  currentUserId: string,
+): CharacterDto {
+  return {
+    id: row.id,
+    name: row.name,
+    pronouns: characterPronounsSchema.parse(row.pronouns),
+    tagline: row.tagline,
+    description: row.description,
+    persona: row.persona,
+    greeting: row.greeting,
+    example_dialogue: row.exampleDialogue,
+    avatar_url: row.avatarUrl,
+    tags: row.tags,
+    visibility: row.visibility,
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+    is_owner: row.userId === currentUserId,
+  };
+}
+
+export function characterInputToDb(input: CharacterInput) {
+  return {
+    name: input.name,
+    pronouns: input.pronouns,
+    tagline: input.tagline,
+    description: input.description,
+    persona: input.persona,
+    greeting: input.greeting,
+    exampleDialogue: input.example_dialogue,
+    avatarUrl: input.avatar_url ?? null,
+    tags: input.tags,
+    visibility: input.visibility,
+  };
+}
+
+export function duplicateCharacterName(name: string) {
+  const suffix = " (copy)";
+  return `${name.slice(0, 80 - suffix.length).trimEnd()}${suffix}`;
+}
+````
+
 ### `lib/chat-prompt.ts`
 
 ````ts
@@ -2368,6 +3116,7 @@ import {
   REPLY_MAX_TOKENS,
   ROLEPLAY_RULES,
 } from "@/lib/roleplay";
+import type { CharacterPronouns } from "@/lib/character-schema";
 
 // Keep this well under the server's `-c` context. A prompt longer than the
 // server context is rejected with HTTP 400 rather than truncated.
@@ -2381,6 +3130,7 @@ export const DEFAULT_CONTEXT_BUDGET = 1200;
 
 export type PromptCharacter = {
   name: string;
+  pronouns: CharacterPronouns;
   tagline: string;
   description: string;
   persona: string;
@@ -2464,7 +3214,9 @@ export function buildSystemPrompt({
     sections.push(`About ${userName}:\n${userPersona.trim()}`);
   }
 
-  sections.push(ROLEPLAY_RULES(character.name, userName));
+  sections.push(
+    ROLEPLAY_RULES(character.name, userName, character.pronouns),
+  );
 
   return sections.join("\n\n");
 }
@@ -2633,6 +3385,7 @@ import {
 
 const character: PromptCharacter = {
   name: "Mara",
+  pronouns: "she/her",
   tagline: "Keeper of the map room",
   description: "She has spent thirty years cataloguing the coast.",
   persona: "Dry, patient, and fond of precise directions.",
@@ -2941,6 +3694,7 @@ export type ChatCharacterDto = {
 };
 
 export type ChatCharacterFullDto = ChatCharacterDto & {
+  pronouns: CharacterPronouns;
   description: string;
   persona: string;
   example_dialogue: string;
@@ -2954,6 +3708,7 @@ export type ChatMessageDto = {
 };
 
 import type { PersonaSummary } from "@/lib/personas";
+import type { CharacterPronouns } from "@/lib/character-schema";
 
 export type ChatSummaryDto = {
   id: string;
@@ -2980,6 +3735,7 @@ import "server-only";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 
 import type { CharacterDto } from "@/lib/characters";
+import { characterPronounsSchema } from "@/lib/character-schema";
 import type {
   ChatDetailDto,
   ChatMessageDto,
@@ -3105,6 +3861,7 @@ export async function getChatForUser(
       updatedAt: chats.updatedAt,
       characterId: characters.id,
       characterName: characters.name,
+      characterPronouns: characters.pronouns,
       characterTagline: characters.tagline,
       characterDescription: characters.description,
       characterPersona: characters.persona,
@@ -3147,6 +3904,7 @@ export async function getChatForUser(
     character: {
       id: row.characterId,
       name: row.characterName,
+      pronouns: characterPronounsSchema.parse(row.characterPronouns),
       tagline: row.characterTagline,
       description: row.characterDescription,
       persona: row.characterPersona,
@@ -3554,7 +4312,12 @@ describe("parseRichText", () => {
 
 ````ts
 // path: lib/roleplay.ts
-import { thirdPersonActions } from "@/lib/action-narration";
+import {
+  firstNameOf,
+  pronounForms,
+  thirdPersonActions,
+} from "@/lib/action-narration";
+import type { CharacterPronouns } from "@/lib/character-schema";
 
 // Caps the reply length. Decode runs at about 9 tokens/s on an 8B CPU model, so
 // 70 tokens is roughly 8 seconds of generation. A cap this size lands mid
@@ -3566,12 +4329,19 @@ export function buildStopSequences(userName: string): string[] {
   return [`\n${userName}:`, "\nUser:", "<|im_end|>"];
 }
 
-export function ROLEPLAY_RULES(charName: string, userName: string): string {
-  return `You are ${charName}, in a private one-on-one roleplay chat with ${userName}.
+export function ROLEPLAY_RULES(
+  charName: string,
+  userName: string,
+  pronouns: CharacterPronouns = "they/them",
+): string {
+  const first = firstNameOf(charName);
+  const p = pronounForms(pronouns);
+
+  return `You are ${first}, in a private one-on-one roleplay chat with ${userName}.
 
 Stay in character:
 - Treat the scene as real. Never mention being an AI or a model, and never add warnings, disclaimers, apologies, or out-of-character notes.
-- Write only ${charName}'s next turn. Never speak, act, think, or decide for ${userName}, and do not start a line with a name label.
+- Write only ${first}'s next turn. Never speak, act, think, or decide for ${userName}, and do not start a line with a name label.
 
 Answer the moment:
 - React to the exact thing ${userName} just said or did.
@@ -3586,8 +4356,8 @@ Stay in the scene:
 
 Style:
 - Write one or two short sentences. Put actions and body language in *italics*, spoken words in plain text.
-- Actions are narration about ${charName}, so write them in third person: *${charName} smiles*, not *I smile*. Never use I, me, or my inside the italics.
-- Spoken words stay in ${charName}'s first person: "I just want to stay."
+- Actions are narration about ${first}, so write them in third person. Use ${p.subject}/${p.object} pronouns by default: *${p.subject} smiles*, not *I smile*. Use ${first} only when a name is needed for clarity, and never the full name. Never use I, me, or my inside the italics.
+- Spoken words stay in ${first}'s first person: "I just want to stay."
 
 Most important: answer the thing ${userName} actually said or did. Do not dodge it.`;
 }
@@ -3605,7 +4375,8 @@ export function buildReplyDirective(
   charName: string,
   userName: string,
 ): string {
-  return `(OOC: Write ${charName}'s next reply now. Respond in at most two sentences and 40 words. Answer what ${userName} said or did directly. Do not dodge, change the subject, or ask a clarifying question. Stop when the second sentence ends.)`;
+  const first = firstNameOf(charName);
+  return `(OOC: Write ${first}'s next reply now. Respond in at most two sentences and 40 words. Answer what ${userName} said or did directly. Do not dodge, change the subject, or ask a clarifying question. Stop when the second sentence ends.)`;
 }
 
 export function estimateTokens(text: string): number {
@@ -3625,13 +4396,21 @@ function escapeRegExp(value: string) {
  * an *italic* or "quote" that was left open by the cut, so the stored text never
  * ends mid-word or with unbalanced formatting.
  */
-export function cleanReply(text: string, charName: string): string {
+export function cleanReply(
+  text: string,
+  charName: string,
+  pronouns: CharacterPronouns = "they/them",
+): string {
   const withoutStop = text.replace(/<\|im_end\|>/g, "").trim();
-  const label = new RegExp(`^${escapeRegExp(charName)}\\s*:\\s*`, "i");
+  const first = firstNameOf(charName);
+  const labelNames = Array.from(new Set([charName, first]))
+    .map(escapeRegExp)
+    .join("|");
+  const label = new RegExp(`^(?:${labelNames})\\s*:\\s*`, "i");
   const body = withoutStop.replace(label, "").trim();
   return thirdPersonActions(
     closingDanglingMarkers(trimToCompleteSentence(body)),
-    charName,
+    { name: charName, pronouns },
   ).trim();
 }
 
@@ -3834,6 +4613,15 @@ describe("cleanReply", () => {
   it("closes a quote the cut left open", () => {
     expect(cleanReply('"I need a moment.', "Mara")).toBe('"I need a moment."');
   });
+
+  it("narrates action names with the character's pronouns", () => {
+    expect(
+      cleanReply("*I take your hand in mine*", "Iroha Natsume", "she/her"),
+    ).toBe("*she takes your hand in hers*");
+    expect(
+      cleanReply("*Iroha Natsume takes your hand*", "Iroha Natsume", "she/her"),
+    ).toBe("*she takes your hand*");
+  });
 });
 
 describe("buildStopSequences", () => {
@@ -3856,6 +4644,16 @@ describe("ROLEPLAY_RULES", () => {
     );
     expect(rules).toContain("Guardedness changes the tone");
     expect(rules).toContain("do not sanitize it");
+  });
+
+  it("uses the first name and the character's pronouns in actions", () => {
+    const rules = ROLEPLAY_RULES("Iroha Natsume", "Ada", "she/her");
+
+    expect(rules).toContain(
+      "You are Iroha, in a private one-on-one roleplay chat with Ada.",
+    );
+    expect(rules).toContain("Use she/her pronouns by default");
+    expect(rules).not.toContain("You are Iroha Natsume,");
   });
 });
 
@@ -4832,6 +5630,8 @@ export const characters = pgTable("characters", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: uuid("user_id").notNull(),
   name: text("name").notNull(),
+  // Pronoun set used for italic action narration: she/her, he/him, they/them.
+  pronouns: text("pronouns").notNull().default("they/them"),
   tagline: text("tagline").notNull().default(""),
   description: text("description").notNull().default(""),
   persona: text("persona").notNull().default(""),
@@ -6049,6 +6849,75 @@ export async function POST(_request: Request, context: RouteContext) {
 ````ts
 // path: lib/action-narration.ts
 import { parseRichText } from "@/lib/rich-text";
+import type { CharacterPronouns } from "@/lib/character-schema";
+
+export type PronounForms = {
+  subject: string;
+  object: string;
+  possessive: string;
+  possessivePronoun: string;
+  reflexive: string;
+};
+
+const PRONOUN_FORMS: Record<CharacterPronouns, PronounForms> = {
+  "she/her": {
+    subject: "she",
+    object: "her",
+    possessive: "her",
+    possessivePronoun: "hers",
+    reflexive: "herself",
+  },
+  "he/him": {
+    subject: "he",
+    object: "him",
+    possessive: "his",
+    possessivePronoun: "his",
+    reflexive: "himself",
+  },
+  "they/them": {
+    subject: "they",
+    object: "them",
+    possessive: "their",
+    possessivePronoun: "theirs",
+    reflexive: "themself",
+  },
+};
+
+export type NarrationCharacter = {
+  name: string;
+  pronouns?: CharacterPronouns;
+};
+
+/** Characters are called by their first name in conversation. */
+export function firstNameOf(name: string): string {
+  const trimmed = name.trim();
+  return trimmed.split(/\s+/)[0] || trimmed;
+}
+
+export function pronounForms(pronouns: CharacterPronouns): PronounForms {
+  return PRONOUN_FORMS[pronouns];
+}
+
+function resolveCharacter(character: string | NarrationCharacter) {
+  const name = typeof character === "string" ? character : character.name;
+  const pronouns =
+    typeof character === "string" ? null : character.pronouns ?? null;
+  const first = firstNameOf(name);
+  const forms = pronouns ? pronounForms(pronouns) : null;
+
+  return {
+    name,
+    first,
+    forms,
+    // A name is singular; "they" takes plural verb agreement.
+    plural: pronouns === "they/them",
+    subject: forms?.subject ?? first,
+    object: forms?.object ?? first,
+    possessive: forms?.possessive ?? `${first}'s`,
+    possessivePronoun: forms?.possessivePronoun ?? `${first}'s`,
+    reflexive: forms?.reflexive ?? "themself",
+  };
+}
 
 // Modal verbs and auxiliaries do not take a third-person -s.
 const AUXILIARIES = new Set([
@@ -6102,7 +6971,25 @@ const SPECIAL_VERBS: Record<string, string> = {
   go: "goes",
 };
 
-// Common simple-past forms. They already read correctly after a name, so the
+// Plural ("they") forms that differ from the singular ones.
+const PLURAL_VERBS: Record<string, string> = {
+  am: "are",
+  are: "are",
+  is: "are",
+  was: "were",
+  "isn't": "aren't",
+  isnt: "arent",
+  "aren't": "aren't",
+  arent: "arent",
+  "wasn't": "weren't",
+  wasnt: "werent",
+  "hasn't": "haven't",
+  hasnt: "havent",
+  "doesn't": "don't",
+  doesnt: "dont",
+};
+
+// Common simple-past forms. They already read correctly after a subject, so the
 // converter must not add -s to them.
 const PAST_FORMS = new Set([
   "was",
@@ -6171,7 +7058,7 @@ const PAST_FORMS = new Set([
   "wrote",
 ]);
 
-// "I just want" -> "Mara just wants"; the verb sits after the adverb.
+// "I just want" -> "she just wants"; the verb sits after the adverb.
 const ADVERBS =
   "just|really|also|still|always|never|only|even|almost|barely|quietly|slowly|suddenly|immediately|gently|softly|finally|then|now|already|actually|simply|honestly|seriously|definitely|probably|usually|often|sometimes|maybe|perhaps|nearly|quickly|carefully|nervously|shyly|awkwardly|silently|eventually|instantly|reluctantly|slightly|briefly|deeply";
 
@@ -6182,7 +7069,7 @@ const SUBJECT_VERB =
   );
 
 // A second verb joined by "and" or a comma keeps the same subject:
-// "I smile and take your hand" -> "Mara smiles and takes your hand".
+// "I smile and take your hand" -> "she smiles and takes your hand".
 const COORDINATED_VERB =
   /(\b(?:and|then|but)\b|,)(\s+)([A-Za-z]+(?:['’][A-Za-z]+)?)/gi;
 
@@ -6224,8 +7111,16 @@ function matchCase(source: string, replacement: string): string {
   return replacement;
 }
 
-function conjugate(verb: string): string {
+function conjugate(verb: string, plural: boolean): string {
   const lower = verb.toLowerCase();
+
+  if (plural) {
+    // "they" uses the base form, apart from the irregular auxiliaries above.
+    if (PLURAL_VERBS[lower]) {
+      return matchCase(verb, PLURAL_VERBS[lower]);
+    }
+    return verb;
+  }
 
   if (SPECIAL_VERBS[lower]) {
     return matchCase(verb, SPECIAL_VERBS[lower]);
@@ -6247,7 +7142,7 @@ function conjugate(verb: string): string {
   return `${verb}s`;
 }
 
-function conjugateCoordinated(text: string): string {
+function conjugateCoordinated(text: string, plural: boolean): string {
   return text.replace(
     COORDINATED_VERB,
     (match, coordinator: string, space: string, word: string) => {
@@ -6266,41 +7161,104 @@ function conjugateCoordinated(text: string): string {
       ) {
         return match;
       }
-      return `${coordinator}${space}${conjugate(word)}`;
+      return `${coordinator}${space}${conjugate(word, plural)}`;
     },
   );
 }
 
-function possessive(name: string): string {
-  return `${name}'s`;
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function shortenName(text: string, name: string, first: string): string {
+  if (name === first || !name) {
+    return text;
+  }
+  return text.replace(
+    new RegExp(`\\b${escapeRegExp(name)}\\b`, "gi"),
+    () => first,
+  );
+}
+
+/**
+ * Prefer pronouns over the character's name in narration. Only clear subject
+ * positions and possessives are replaced, so "you pull Iroha close" keeps the
+ * first name rather than becoming "you pull she close".
+ */
+function replaceNameReferences(
+  text: string,
+  subject: ReturnType<typeof resolveCharacter>,
+): string {
+  if (!subject.forms || !subject.first) {
+    return text;
+  }
+
+  const name = escapeRegExp(subject.first);
+  let result = text.replace(
+    new RegExp(`\\b${name}['’]s\\b`, "gi"),
+    () => subject.possessive,
+  );
+
+  // Sentence starts, and the subject position after common connectors.
+  result = result.replace(
+    new RegExp(`(^|[.!?…]["'”’]*\\s+)${name}\\b`, "gi"),
+    (_match, prefix: string) => `${prefix}${subject.subject}`,
+  );
+  result = result.replace(
+    new RegExp(
+      `\\b(as|and|but|then|while|when|before|after|if|until)\\s+${name}\\b`,
+      "gi",
+    ),
+    (_match, connector: string) => `${connector} ${subject.subject}`,
+  );
+  result = result.replace(
+    new RegExp(`,\\s+${name}\\b`, "gi"),
+    () => `, ${subject.subject}`,
+  );
+
+  return result;
 }
 
 /**
  * Rewrites one italic action span into third person. Only text inside the
  * asterisks is touched; spoken dialogue is left exactly as written.
+ *
+ * A character with pronouns uses them by default: "I smile" becomes "she
+ * smiles". A full name is shortened to the first name, because "Iroha Natsume
+ * takes your hand" reads like a formal introduction in the middle of a scene.
  */
-export function thirdPersonAction(text: string, charName: string): string {
+export function thirdPersonAction(
+  text: string,
+  character: string | NarrationCharacter,
+): string {
+  const subject = resolveCharacter(character);
   const hadSubject = /\bI\b/i.test(text);
+  const shortened = shortenName(text, subject.name, subject.first);
+  const normalized = replaceNameReferences(shortened, subject);
 
-  const converted = text
-    .replace(/\bI['’]m\b/gi, () => `${charName} is`)
-    .replace(/\bI['’]ve\b/gi, () => `${charName} has`)
-    .replace(/\bI['’]ll\b/gi, () => `${charName} will`)
-    .replace(/\bI['’]d\b/gi, () => `${charName} would`)
+  const converted = normalized
+    .replace(/\bI['’]m\b/gi, () =>
+      `${subject.subject} ${subject.plural ? "are" : "is"}`,
+    )
+    .replace(/\bI['’]ve\b/gi, () =>
+      `${subject.subject} ${subject.plural ? "have" : "has"}`,
+    )
+    .replace(/\bI['’]ll\b/gi, () => `${subject.subject} will`)
+    .replace(/\bI['’]d\b/gi, () => `${subject.subject} would`)
     .replace(
       SUBJECT_VERB,
       (_match, adverbs: string, space: string, verb: string) =>
-        `${charName}${adverbs}${space}${conjugate(verb)}`,
+        `${subject.subject}${adverbs}${space}${conjugate(verb, subject.plural)}`,
     )
-    .replace(/\bI\b/gi, () => charName)
-    .replace(/\bmyself\b/gi, "themself")
-    // "your hand in mine" needs a noun once the subject is a name.
-    .replace(/\bin mine\b/gi, () => `in ${possessive(charName)} hand`)
-    .replace(/\bmine\b/gi, () => possessive(charName))
-    .replace(/\bmy\b/gi, () => possessive(charName))
-    .replace(/\bme\b/gi, () => charName);
+    .replace(/\bI\b/gi, () => subject.subject)
+    .replace(/\bmyself\b/gi, () => subject.reflexive)
+    .replace(/\bmine\b/gi, () => subject.possessivePronoun)
+    .replace(/\bmy\b/gi, () => subject.possessive)
+    .replace(/\bme\b/gi, () => subject.object);
 
-  return hadSubject ? conjugateCoordinated(converted) : converted;
+  return hadSubject
+    ? conjugateCoordinated(converted, subject.plural)
+    : converted;
 }
 
 /**
@@ -6308,12 +7266,15 @@ export function thirdPersonAction(text: string, charName: string): string {
  * words alone:
  *
  *   I smile. *I take your hand* "I just want to stay."
- *   I smile. *Mara takes your hand* "I just want to stay."
+ *   I smile. *She takes your hand* "I just want to stay."
  *
- * The character name is used instead of he/she because the character record
- * does not store a gender.
+ * With a character that has pronouns, actions use those pronouns. Without a
+ * pronoun set, the first name stands in.
  */
-export function thirdPersonActions(text: string, charName: string): string {
+export function thirdPersonActions(
+  text: string,
+  character: string | NarrationCharacter,
+): string {
   if (!text.includes("*")) {
     return text;
   }
@@ -6321,7 +7282,7 @@ export function thirdPersonActions(text: string, charName: string): string {
   return parseRichText(text)
     .map((token) => {
       if (token.kind === "italic") {
-        return `*${thirdPersonAction(token.value, charName)}*`;
+        return `*${thirdPersonAction(token.value, character)}*`;
       }
       if (token.kind === "bold") {
         return `**${token.value}**`;
@@ -6340,56 +7301,65 @@ import { describe, expect, it } from "vitest";
 
 import { thirdPersonActions } from "./action-narration";
 
+const she = { name: "Mara", pronouns: "she/her" as const };
+const they = { name: "Mara", pronouns: "they/them" as const };
+
 describe("thirdPersonActions", () => {
-  it("turns a first-person action into third person", () => {
-    expect(thirdPersonActions("*I can't wait to do it*", "Mara")).toBe(
-      "*Mara can't wait to do it*",
+  it("turns a first-person action into the character's pronouns", () => {
+    expect(thirdPersonActions("*I can't wait to do it*", she)).toBe(
+      "*she can't wait to do it*",
     );
   });
 
   it("handles contractions and missing apostrophes", () => {
-    expect(thirdPersonActions("*I'm nervous*", "Mara")).toBe(
-      "*Mara is nervous*",
+    expect(thirdPersonActions("*I'm nervous*", she)).toBe("*she is nervous*");
+    expect(thirdPersonActions("*I've been waiting*", she)).toBe(
+      "*she has been waiting*",
     );
-    expect(thirdPersonActions("*I've been waiting*", "Mara")).toBe(
-      "*Mara has been waiting*",
-    );
-    expect(thirdPersonActions("*I cant wait*", "Mara")).toBe(
-      "*Mara cant wait*",
-    );
+    expect(thirdPersonActions("*I cant wait*", she)).toBe("*she cant wait*");
   });
 
   it("conjugates present-tense verbs", () => {
-    expect(thirdPersonActions("*I smile and take your hand*", "Mara")).toBe(
-      "*Mara smiles and takes your hand*",
+    expect(thirdPersonActions("*I smile and take your hand*", she)).toBe(
+      "*she smiles and takes your hand*",
     );
-    expect(thirdPersonActions("*I just want to hold you*", "Mara")).toBe(
-      "*Mara just wants to hold you*",
+    expect(thirdPersonActions("*I just want to hold you*", she)).toBe(
+      "*she just wants to hold you*",
     );
-    expect(thirdPersonActions("*I don't know*", "Mara")).toBe(
-      "*Mara doesn't know*",
+    expect(thirdPersonActions("*I don't know*", she)).toBe(
+      "*she doesn't know*",
+    );
+  });
+
+  it("uses plural agreement for they/them", () => {
+    expect(thirdPersonActions("*I smile and take your hand*", they)).toBe(
+      "*they smile and take your hand*",
+    );
+    expect(thirdPersonActions("*I am here*", they)).toBe("*they are here*");
+    expect(thirdPersonActions("*I have been waiting*", they)).toBe(
+      "*they have been waiting*",
     );
   });
 
   it("leaves past tense alone", () => {
-    expect(thirdPersonActions("*I took your hand*", "Mara")).toBe(
-      "*Mara took your hand*",
+    expect(thirdPersonActions("*I took your hand*", she)).toBe(
+      "*she took your hand*",
     );
-    expect(thirdPersonActions("*I smiled*", "Mara")).toBe("*Mara smiled*");
+    expect(thirdPersonActions("*I smiled*", she)).toBe("*she smiled*");
   });
 
-  it("gives the possessive pronoun a noun when needed", () => {
-    expect(thirdPersonActions("*I take your hand in mine*", "Mara")).toBe(
-      "*Mara takes your hand in Mara's hand*",
+  it("uses the possessive pronoun", () => {
+    expect(thirdPersonActions("*I take your hand in mine*", she)).toBe(
+      "*she takes your hand in hers*",
     );
   });
 
   it("replaces possessives and objects", () => {
-    expect(thirdPersonActions("*I look at my hands*", "Mara")).toBe(
-      "*Mara looks at Mara's hands*",
+    expect(thirdPersonActions("*I look at my hands*", she)).toBe(
+      "*she looks at her hands*",
     );
-    expect(thirdPersonActions("*you pull me close*", "Mara")).toBe(
-      "*you pull Mara close*",
+    expect(thirdPersonActions("*you pull me close*", she)).toBe(
+      "*you pull her close*",
     );
   });
 
@@ -6397,22 +7367,52 @@ describe("thirdPersonActions", () => {
     expect(
       thirdPersonActions(
         'I stay quiet. "I just want to stay." *I look away*',
-        "Mara",
+        she,
       ),
-    ).toBe('I stay quiet. "I just want to stay." *Mara looks away*');
+    ).toBe('I stay quiet. "I just want to stay." *she looks away*');
   });
 
   it("handles several actions and leaves bold alone", () => {
-    expect(thirdPersonActions("*I nod* and *I smile*", "Mara")).toBe(
-      "*Mara nods* and *Mara smiles*",
+    expect(thirdPersonActions("*I nod* and *I smile*", she)).toBe(
+      "*she nods* and *she smiles*",
     );
-    expect(thirdPersonActions("**I smile**", "Mara")).toBe("**I smile**");
+    expect(thirdPersonActions("**I smile**", she)).toBe("**I smile**");
   });
 
-  it("uses the character name for any capitalized action", () => {
-    expect(thirdPersonActions("*I am here*", "James")).toBe(
-      "*James is here*",
+  it("uses pronouns for the character's name in subject and possessive positions", () => {
+    expect(
+      thirdPersonActions("*Iroha Natsume takes your hand*", {
+        name: "Iroha Natsume",
+        pronouns: "she/her",
+      }),
+    ).toBe("*she takes your hand*");
+    expect(
+      thirdPersonActions("*Iroha Natsume's hand finds yours*", {
+        name: "Iroha Natsume",
+        pronouns: "she/her",
+      }),
+    ).toBe("*her hand finds yours*");
+    expect(
+      thirdPersonActions(
+        "*Iroha pulls you close, burying Iroha's face against your chest as Iroha sighs*",
+        { name: "Iroha Natsume", pronouns: "she/her" },
+      ),
+    ).toBe(
+      "*she pulls you close, burying her face against your chest as she sighs*",
     );
+  });
+
+  it("keeps the first name in object position", () => {
+    expect(
+      thirdPersonActions("*you pull Iroha close*", {
+        name: "Iroha Natsume",
+        pronouns: "she/her",
+      }),
+    ).toBe("*you pull Iroha close*");
+  });
+
+  it("falls back to the first name when no pronouns are set", () => {
+    expect(thirdPersonActions("*I am here*", "James")).toBe("*James is here*");
   });
 });
 ````

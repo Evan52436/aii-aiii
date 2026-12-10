@@ -12,6 +12,7 @@ import {
 
 const character: PromptCharacter = {
   name: "Mara",
+  pronouns: "she/her",
   tagline: "Keeper of the map room",
   description: "She has spent thirty years cataloguing the coast.",
   persona: "Dry, patient, and fond of precise directions.",

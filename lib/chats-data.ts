@@ -3,6 +3,7 @@ import "server-only";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 
 import type { CharacterDto } from "@/lib/characters";
+import { characterPronounsSchema } from "@/lib/character-schema";
 import type {
   ChatDetailDto,
   ChatMessageDto,
@@ -128,6 +129,7 @@ export async function getChatForUser(
       updatedAt: chats.updatedAt,
       characterId: characters.id,
       characterName: characters.name,
+      characterPronouns: characters.pronouns,
       characterTagline: characters.tagline,
       characterDescription: characters.description,
       characterPersona: characters.persona,
@@ -170,6 +172,7 @@ export async function getChatForUser(
     character: {
       id: row.characterId,
       name: row.characterName,
+      pronouns: characterPronounsSchema.parse(row.characterPronouns),
       tagline: row.characterTagline,
       description: row.characterDescription,
       persona: row.characterPersona,

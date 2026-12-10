@@ -3,6 +3,7 @@ import {
   REPLY_MAX_TOKENS,
   ROLEPLAY_RULES,
 } from "@/lib/roleplay";
+import type { CharacterPronouns } from "@/lib/character-schema";
 
 // Keep this well under the server's `-c` context. A prompt longer than the
 // server context is rejected with HTTP 400 rather than truncated.
@@ -16,6 +17,7 @@ export const DEFAULT_CONTEXT_BUDGET = 1200;
 
 export type PromptCharacter = {
   name: string;
+  pronouns: CharacterPronouns;
   tagline: string;
   description: string;
   persona: string;
@@ -99,7 +101,9 @@ export function buildSystemPrompt({
     sections.push(`About ${userName}:\n${userPersona.trim()}`);
   }
 
-  sections.push(ROLEPLAY_RULES(character.name, userName));
+  sections.push(
+    ROLEPLAY_RULES(character.name, userName, character.pronouns),
+  );
 
   return sections.join("\n\n");
 }

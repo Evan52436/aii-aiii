@@ -22,6 +22,8 @@ rate limiting arrive later.
 - `/characters/[id]` detail page with avatar, tagline, description, tags, and a
   Chat button that starts a conversation
 - `/characters/[id]/edit` edit form, reusing the create form
+- Per-character pronouns (she/her, he/him, they/them) used for italic action
+  narration, so actions read as *she smiles* instead of *I smile*
 - Duplicate character, delete with a custom confirmation modal, search by name,
   and tag filtering
 - Live persona token estimate (`chars / 4`), greeting length warning, and field
@@ -67,11 +69,13 @@ bun run dev
 Open http://localhost:3000. The first request redirects to `/login`. Enter the
 value you put in `APP_PASSWORD`.
 
-Run the migrations whenever the schema changes. Both migrations are committed
+Run the migrations whenever the schema changes. All migrations are committed
 under `drizzle/`:
 
 - `0000_cuddly_killer_shrike.sql` — characters, chats, messages, settings
 - `0001_happy_lockheed.sql` — users
+- `0002_famous_forge.sql` — personas, chat persona, default persona
+- `0003_character_pronouns.sql` — per-character pronouns for action narration
 
 Run `bun run db:generate` only after changing `lib/db/schema.ts`.
 
@@ -511,10 +515,14 @@ scene constraints in view.
 
 Actions wrapped in `*italics*` are narration, not speech. The rules ask for
 third person there, and `cleanReply` repairs first-person drift after the reply
-arrives: `*I take your hand*` becomes `*Mara takes your hand*`. Only italic
+arrives: `*I take your hand*` becomes `*she takes your hand*`. Only italic
 spans are touched; spoken text outside the asterisks keeps its normal first
-person (`"I just want to"`). The character name is used instead of she/he
-because the character record does not store a gender.
+person (`"I just want to"`). Each character stores a pronoun set, so the
+narration uses she/her, he/him, or they/them; it falls back to the first name
+when no pronoun is set. A name used as the subject or possessive becomes the
+pronoun (`*Iroha Natsume takes your hand*` becomes `*she takes your hand*`),
+and a name in object position is shortened to the first name, because "Iroha
+Natsume takes your hand" reads like a formal introduction.
 
 The newest user message also gets a hidden OOC note for the model only. It asks
 the character to answer the line directly instead of dodging, changing the
@@ -546,8 +554,8 @@ persona.
 
 - `users` was added in milestone 2. `getCurrentUserId()` inserts the row with
   `ON CONFLICT DO NOTHING`.
-- `characters` carries the persona, greeting, example dialogue, tags, avatar
-  URL, visibility, and timestamps.
+- `characters` carries the persona, pronouns, greeting, example dialogue, tags,
+  avatar URL, visibility, and timestamps.
 - `messages.parent_id` points at another message, and `is_active` marks the
   currently selected swipe. Both are in place for regenerate support.
 - `messages` also carries `user_id`. The column list in the original brief does
@@ -562,6 +570,8 @@ persona.
 - Migration `0002` backfills one persona per user from the old
   `user_settings.display_name` / `user_persona` columns, assigns it to every
   existing chat, and then drops those two columns.
+- Migration `0003` adds `characters.pronouns` and infers a starting pronoun set
+  from each character's existing tagline, description, and persona text.
 - Per-chat generation settings are not stored yet. `user_settings` holds the
   user defaults; the per-chat drawer arrives in milestone 4.
 - The migrations use `gen_random_uuid()`, available on Postgres 13 and newer,

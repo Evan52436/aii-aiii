@@ -74,6 +74,7 @@ export async function POST(request: Request, context: RouteContext) {
     const systemPrompt = buildSystemPrompt({
       character: {
         name: chat.character.name,
+        pronouns: chat.character.pronouns,
         tagline: chat.character.tagline,
         description: chat.character.description,
         persona: chat.character.persona,
@@ -105,7 +106,11 @@ export async function POST(request: Request, context: RouteContext) {
       stop: buildStopSequences(userName),
     });
 
-    const reply = cleanReply(rawReply, chat.character.name);
+    const reply = cleanReply(
+      rawReply,
+      chat.character.name,
+      chat.character.pronouns,
+    );
     if (!reply) {
       return NextResponse.json(
         { error: "The model returned an empty reply. Try again." },

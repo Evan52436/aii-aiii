@@ -6,6 +6,7 @@ export type ChatCharacterDto = {
 };
 
 export type ChatCharacterFullDto = ChatCharacterDto & {
+  pronouns: CharacterPronouns;
   description: string;
   persona: string;
   example_dialogue: string;
@@ -19,6 +20,7 @@ export type ChatMessageDto = {
 };
 
 import type { PersonaSummary } from "@/lib/personas";
+import type { CharacterPronouns } from "@/lib/character-schema";
 
 export type ChatSummaryDto = {
   id: string;

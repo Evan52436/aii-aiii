@@ -1,11 +1,14 @@
-import type {
-  CharacterInput,
-  CharacterVisibility,
+import {
+  characterPronounsSchema,
+  type CharacterInput,
+  type CharacterPronouns,
+  type CharacterVisibility,
 } from "@/lib/character-schema";
 
 export type CharacterDto = {
   id: string;
   name: string;
+  pronouns: CharacterPronouns;
   tagline: string;
   description: string;
   persona: string;
@@ -23,6 +26,7 @@ export type CharacterRow = {
   id: string;
   userId: string;
   name: string;
+  pronouns: string;
   tagline: string;
   description: string;
   persona: string;
@@ -42,6 +46,7 @@ export function toCharacterDto(
   return {
     id: row.id,
     name: row.name,
+    pronouns: characterPronounsSchema.parse(row.pronouns),
     tagline: row.tagline,
     description: row.description,
     persona: row.persona,
@@ -59,6 +64,7 @@ export function toCharacterDto(
 export function characterInputToDb(input: CharacterInput) {
   return {
     name: input.name,
+    pronouns: input.pronouns,
     tagline: input.tagline,
     description: input.description,
     persona: input.persona,

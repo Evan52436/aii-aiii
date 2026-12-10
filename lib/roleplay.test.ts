@@ -100,6 +100,15 @@ describe("cleanReply", () => {
   it("closes a quote the cut left open", () => {
     expect(cleanReply('"I need a moment.', "Mara")).toBe('"I need a moment."');
   });
+
+  it("narrates action names with the character's pronouns", () => {
+    expect(
+      cleanReply("*I take your hand in mine*", "Iroha Natsume", "she/her"),
+    ).toBe("*she takes your hand in hers*");
+    expect(
+      cleanReply("*Iroha Natsume takes your hand*", "Iroha Natsume", "she/her"),
+    ).toBe("*she takes your hand*");
+  });
 });
 
 describe("buildStopSequences", () => {
@@ -122,6 +131,16 @@ describe("ROLEPLAY_RULES", () => {
     );
     expect(rules).toContain("Guardedness changes the tone");
     expect(rules).toContain("do not sanitize it");
+  });
+
+  it("uses the first name and the character's pronouns in actions", () => {
+    const rules = ROLEPLAY_RULES("Iroha Natsume", "Ada", "she/her");
+
+    expect(rules).toContain(
+      "You are Iroha, in a private one-on-one roleplay chat with Ada.",
+    );
+    expect(rules).toContain("Use she/her pronouns by default");
+    expect(rules).not.toContain("You are Iroha Natsume,");
   });
 });
 
