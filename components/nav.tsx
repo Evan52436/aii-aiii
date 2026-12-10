@@ -4,6 +4,7 @@ import {
   Home,
   MessagesSquare,
   Plus,
+  Settings,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -18,6 +19,7 @@ import { cn } from "@/lib/utils";
 type NavItem = {
   href: string;
   label: string;
+  shortLabel?: string;
   icon: LucideIcon;
 };
 
@@ -25,7 +27,13 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Home", icon: Home },
   { href: "/chats", label: "Chats", icon: MessagesSquare },
   { href: "/create", label: "Create", icon: Plus },
-  { href: "/characters", label: "My Characters", icon: Users },
+  {
+    href: "/characters",
+    label: "My Characters",
+    shortLabel: "Characters",
+    icon: Users,
+  },
+  { href: "/settings", label: "Settings", icon: Settings },
 ];
 
 function isActive(pathname: string, href: string) {
@@ -91,7 +99,7 @@ export function MobileTabBar() {
       aria-label="Main"
       className="fixed inset-x-0 bottom-0 z-40 border-t border-neutral-800 bg-neutral-950 pb-[env(safe-area-inset-bottom)] md:hidden"
     >
-      <ul className="grid grid-cols-4">
+      <ul className="grid grid-cols-5">
         {NAV_ITEMS.map((item) => {
           const active = isActive(pathname, item.href);
           const Icon = item.icon;
@@ -106,7 +114,7 @@ export function MobileTabBar() {
                 )}
               >
                 <Icon className="size-5" aria-hidden="true" />
-                <span>{item.label}</span>
+                <span>{item.shortLabel ?? item.label}</span>
               </Link>
             </li>
           );

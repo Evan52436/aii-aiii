@@ -115,7 +115,7 @@ rate limiting arrive later.
 - Neutral black-and-white UI with a working light mode, persisted in
   `localStorage`
 - Desktop icon rail and mobile bottom tab bar: Home, Chats, Create, My
-  Characters
+  Characters, Settings
 - `/` Discover: public characters plus the current user's characters
 - `/characters` My Characters: only the current user's characters
 - `/create` character form with shared client/API validation
@@ -691,7 +691,7 @@ persona.
 - **Type:** Fraunces for names and page titles, DM Sans for UI text. Both are
   self-hosted through Fontsource.
 - **Icons:** Lucide glyphs chosen for literal meaning.
-- **Mobile:** four-item bottom tab bar, 44px+ tap targets, safe-area padding,
+- **Mobile:** five-item bottom tab bar, 44px+ tap targets, safe-area padding,
   no horizontal scroll at 360px.
 
 ## Project layout
@@ -785,8 +785,8 @@ middleware.ts           redirects unauthenticated requests
     Owned chats load; unknown ids return 404.
 16. Delete a character that has chats. Its conversations disappear from
     `/chats` through the cascade.
-17. Resize to 360px. The bottom tab bar has four items, tap targets are at least
-    44px, and there is no horizontal scroll.
+17. Resize to 360px. The bottom tab bar has five items including Settings, tap
+    targets are at least 44px, and there is no horizontal scroll.
 18. Tab through the shell and the chat composer. Focus is visible and neutral.
 19. Toggle the theme. The neutral palette inverts and the choice persists.
 20. Run `bun run test`, `bun run typecheck`, and `bun run build`.
@@ -2588,6 +2588,7 @@ import {
   Home,
   MessagesSquare,
   Plus,
+  Settings,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -2602,6 +2603,7 @@ import { cn } from "@/lib/utils";
 type NavItem = {
   href: string;
   label: string;
+  shortLabel?: string;
   icon: LucideIcon;
 };
 
@@ -2609,7 +2611,13 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Home", icon: Home },
   { href: "/chats", label: "Chats", icon: MessagesSquare },
   { href: "/create", label: "Create", icon: Plus },
-  { href: "/characters", label: "My Characters", icon: Users },
+  {
+    href: "/characters",
+    label: "My Characters",
+    shortLabel: "Characters",
+    icon: Users,
+  },
+  { href: "/settings", label: "Settings", icon: Settings },
 ];
 
 function isActive(pathname: string, href: string) {
@@ -2675,7 +2683,7 @@ export function MobileTabBar() {
       aria-label="Main"
       className="fixed inset-x-0 bottom-0 z-40 border-t border-neutral-800 bg-neutral-950 pb-[env(safe-area-inset-bottom)] md:hidden"
     >
-      <ul className="grid grid-cols-4">
+      <ul className="grid grid-cols-5">
         {NAV_ITEMS.map((item) => {
           const active = isActive(pathname, item.href);
           const Icon = item.icon;
@@ -2690,7 +2698,7 @@ export function MobileTabBar() {
                 )}
               >
                 <Icon className="size-5" aria-hidden="true" />
-                <span>{item.label}</span>
+                <span>{item.shortLabel ?? item.label}</span>
               </Link>
             </li>
           );
