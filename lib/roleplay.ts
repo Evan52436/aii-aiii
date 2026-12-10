@@ -1,3 +1,5 @@
+import { thirdPersonActions } from "@/lib/action-narration";
+
 // Caps the reply length. Decode runs at about 9 tokens/s on an 8B CPU model, so
 // 70 tokens is roughly 8 seconds of generation. A cap this size lands mid
 // sentence, so cleanReply trims to the last complete sentence and closes any
@@ -28,6 +30,8 @@ Stay in the scene:
 
 Style:
 - Write one or two short sentences. Put actions and body language in *italics*, spoken words in plain text.
+- Actions are narration about ${charName}, so write them in third person: *${charName} smiles*, not *I smile*. Never use I, me, or my inside the italics.
+- Spoken words stay in ${charName}'s first person: "I just want to stay."
 
 Most important: answer the thing ${userName} actually said or did. Do not dodge it.`;
 }
@@ -69,7 +73,10 @@ export function cleanReply(text: string, charName: string): string {
   const withoutStop = text.replace(/<\|im_end\|>/g, "").trim();
   const label = new RegExp(`^${escapeRegExp(charName)}\\s*:\\s*`, "i");
   const body = withoutStop.replace(label, "").trim();
-  return closingDanglingMarkers(trimToCompleteSentence(body)).trim();
+  return thirdPersonActions(
+    closingDanglingMarkers(trimToCompleteSentence(body)),
+    charName,
+  ).trim();
 }
 
 /**

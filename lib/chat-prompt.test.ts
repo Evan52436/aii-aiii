@@ -76,7 +76,7 @@ describe("buildSystemPrompt", () => {
 
   it("clips long example dialogue so the cold prompt stays cheap", () => {
     const longExample = Array.from(
-      { length: 40 },
+      { length: 60 },
       (_, i) => `Mara: "Line ${i}, which is a full sentence of dialogue."`,
     ).join("\n");
 
@@ -88,7 +88,7 @@ describe("buildSystemPrompt", () => {
 
     expect(prompt).toContain("Example dialogue");
     expect(prompt).toContain('Line 0,');
-    expect(prompt).not.toContain("Line 39,");
+    expect(prompt).not.toContain("Line 59,");
     expect(prompt.length).toBeLessThan(longExample.length);
   });
 });

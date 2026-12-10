@@ -493,6 +493,10 @@ with HTTP `400`.
 | `/api/chats` | `GET` | Calls `getCurrentUserId()` and returns only that user's chats, newest first. |
 | `/api/chats` | `POST` | Accepts `{ "character_id": "..." }`. The character must be public or owned by the current user. Creates the chat and inserts the greeting as the first assistant message. |
 | `/api/chats/[id]` | `GET` | Calls `getCurrentUserId()` and returns the chat only when `id AND user_id` match; 404 otherwise. |
+| `/api/chats/[id]` | `PUT` | Accepts `{ "persona_id": "..." }`. The persona must belong to the current user; updates only that owned chat. |
+| `/api/personas` | `GET`, `POST` | Lists the current user's personas and creates one. |
+| `/api/personas/[id]` | `PUT`, `DELETE` | Edits or deletes an owned persona. Deleting the default promotes the oldest remaining one. |
+| `/api/personas/[id]/default` | `POST` | Marks an owned persona as the default for new chats. |
 | `/api/chats/[id]/messages` | `POST` | Calls `getCurrentUserId()`, loads the owned chat, validates the message, assembles the prompt, calls the model server-side, and saves the user message and reply in one transaction. |
 
 The model is never called from the browser. `LLM_BASE_URL`, `LLM_API_KEY`, and
@@ -504,6 +508,13 @@ that require alternating `user`/`assistant` messages receive a valid user-first
 history. The system prompt puts the character sheet, example dialogue, and user
 persona first, then ends with the roleplay rules, so small models keep the
 scene constraints in view.
+
+Actions wrapped in `*italics*` are narration, not speech. The rules ask for
+third person there, and `cleanReply` repairs first-person drift after the reply
+arrives: `*I take your hand*` becomes `*Mara takes your hand*`. Only italic
+spans are touched; spoken text outside the asterisks keeps its normal first
+person (`"I just want to"`). The character name is used instead of she/he
+because the character record does not store a gender.
 
 The newest user message also gets a hidden OOC note for the model only. It asks
 the character to answer the line directly instead of dodging, changing the
@@ -618,6 +629,7 @@ lib/
   personas-data.ts      server-only persona queries and default handling
   user-profile.ts       account name and generation defaults
   roleplay.ts           prompt rules, stop sequences, token estimate, trimmer
+  action-narration.ts   converts italic first-person actions to third person
   db/schema.ts          Drizzle schema
   db/index.ts           Postgres client
 colab/

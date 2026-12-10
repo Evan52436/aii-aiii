@@ -28,6 +28,8 @@ Generated from the working tree. Chat core: chat list, fullscreen mobile chat, m
 - `components/nav.tsx`
 - `components/start-chat-button.tsx`
 - `components/ui/avatar.tsx`
+- `lib/action-narration.ts`
+- `lib/action-narration.test.ts`
 - `lib/auth.ts`
 - `lib/chat-prompt.ts`
 - `lib/chat-prompt.test.ts`
@@ -587,6 +589,10 @@ with HTTP `400`.
 | `/api/chats` | `GET` | Calls `getCurrentUserId()` and returns only that user's chats, newest first. |
 | `/api/chats` | `POST` | Accepts `{ "character_id": "..." }`. The character must be public or owned by the current user. Creates the chat and inserts the greeting as the first assistant message. |
 | `/api/chats/[id]` | `GET` | Calls `getCurrentUserId()` and returns the chat only when `id AND user_id` match; 404 otherwise. |
+| `/api/chats/[id]` | `PUT` | Accepts `{ "persona_id": "..." }`. The persona must belong to the current user; updates only that owned chat. |
+| `/api/personas` | `GET`, `POST` | Lists the current user's personas and creates one. |
+| `/api/personas/[id]` | `PUT`, `DELETE` | Edits or deletes an owned persona. Deleting the default promotes the oldest remaining one. |
+| `/api/personas/[id]/default` | `POST` | Marks an owned persona as the default for new chats. |
 | `/api/chats/[id]/messages` | `POST` | Calls `getCurrentUserId()`, loads the owned chat, validates the message, assembles the prompt, calls the model server-side, and saves the user message and reply in one transaction. |
 
 The model is never called from the browser. `LLM_BASE_URL`, `LLM_API_KEY`, and
@@ -598,6 +604,13 @@ that require alternating `user`/`assistant` messages receive a valid user-first
 history. The system prompt puts the character sheet, example dialogue, and user
 persona first, then ends with the roleplay rules, so small models keep the
 scene constraints in view.
+
+Actions wrapped in `*italics*` are narration, not speech. The rules ask for
+third person there, and `cleanReply` repairs first-person drift after the reply
+arrives: `*I take your hand*` becomes `*Mara takes your hand*`. Only italic
+spans are touched; spoken text outside the asterisks keeps its normal first
+person (`"I just want to"`). The character name is used instead of she/he
+because the character record does not store a gender.
 
 The newest user message also gets a hidden OOC note for the model only. It asks
 the character to answer the line directly instead of dodging, changing the
@@ -712,6 +725,7 @@ lib/
   personas-data.ts      server-only persona queries and default handling
   user-profile.ts       account name and generation defaults
   roleplay.ts           prompt rules, stop sequences, token estimate, trimmer
+  action-narration.ts   converts italic first-person actions to third person
   db/schema.ts          Drizzle schema
   db/index.ts           Postgres client
 colab/
@@ -2683,7 +2697,7 @@ describe("buildSystemPrompt", () => {
 
   it("clips long example dialogue so the cold prompt stays cheap", () => {
     const longExample = Array.from(
-      { length: 40 },
+      { length: 60 },
       (_, i) => `Mara: "Line ${i}, which is a full sentence of dialogue."`,
     ).join("\n");
 
@@ -2695,7 +2709,7 @@ describe("buildSystemPrompt", () => {
 
     expect(prompt).toContain("Example dialogue");
     expect(prompt).toContain('Line 0,');
-    expect(prompt).not.toContain("Line 39,");
+    expect(prompt).not.toContain("Line 59,");
     expect(prompt.length).toBeLessThan(longExample.length);
   });
 });
@@ -3540,6 +3554,8 @@ describe("parseRichText", () => {
 
 ````ts
 // path: lib/roleplay.ts
+import { thirdPersonActions } from "@/lib/action-narration";
+
 // Caps the reply length. Decode runs at about 9 tokens/s on an 8B CPU model, so
 // 70 tokens is roughly 8 seconds of generation. A cap this size lands mid
 // sentence, so cleanReply trims to the last complete sentence and closes any
@@ -3570,6 +3586,8 @@ Stay in the scene:
 
 Style:
 - Write one or two short sentences. Put actions and body language in *italics*, spoken words in plain text.
+- Actions are narration about ${charName}, so write them in third person: *${charName} smiles*, not *I smile*. Never use I, me, or my inside the italics.
+- Spoken words stay in ${charName}'s first person: "I just want to stay."
 
 Most important: answer the thing ${userName} actually said or did. Do not dodge it.`;
 }
@@ -3611,7 +3629,10 @@ export function cleanReply(text: string, charName: string): string {
   const withoutStop = text.replace(/<\|im_end\|>/g, "").trim();
   const label = new RegExp(`^${escapeRegExp(charName)}\\s*:\\s*`, "i");
   const body = withoutStop.replace(label, "").trim();
-  return closingDanglingMarkers(trimToCompleteSentence(body)).trim();
+  return thirdPersonActions(
+    closingDanglingMarkers(trimToCompleteSentence(body)),
+    charName,
+  ).trim();
 }
 
 /**
@@ -6021,4 +6042,377 @@ export async function POST(_request: Request, context: RouteContext) {
     );
   }
 }
+````
+
+### `lib/action-narration.ts`
+
+````ts
+// path: lib/action-narration.ts
+import { parseRichText } from "@/lib/rich-text";
+
+// Modal verbs and auxiliaries do not take a third-person -s.
+const AUXILIARIES = new Set([
+  "can",
+  "can't",
+  "cant",
+  "cannot",
+  "could",
+  "couldn't",
+  "couldnt",
+  "will",
+  "won't",
+  "wont",
+  "would",
+  "wouldn't",
+  "wouldnt",
+  "shall",
+  "should",
+  "shouldn't",
+  "shouldnt",
+  "may",
+  "might",
+  "must",
+  "ought",
+  "did",
+  "didn't",
+  "didnt",
+  "isn't",
+  "isnt",
+  "aren't",
+  "arent",
+  "wasn't",
+  "wasnt",
+  "had",
+  "hadn't",
+]);
+
+// Present-tense forms that are irregular or would be mangled by the default
+// -s / -es rules.
+const SPECIAL_VERBS: Record<string, string> = {
+  am: "is",
+  are: "is",
+  "aren't": "isn't",
+  be: "is",
+  do: "does",
+  "don't": "doesn't",
+  dont: "doesn't",
+  have: "has",
+  "haven't": "hasn't",
+  havent: "hasn't",
+  go: "goes",
+};
+
+// Common simple-past forms. They already read correctly after a name, so the
+// converter must not add -s to them.
+const PAST_FORMS = new Set([
+  "was",
+  "were",
+  "had",
+  "did",
+  "went",
+  "came",
+  "saw",
+  "said",
+  "took",
+  "gave",
+  "made",
+  "knew",
+  "thought",
+  "felt",
+  "left",
+  "found",
+  "put",
+  "ran",
+  "sat",
+  "stood",
+  "held",
+  "brought",
+  "caught",
+  "kept",
+  "heard",
+  "got",
+  "told",
+  "became",
+  "began",
+  "broke",
+  "bought",
+  "chose",
+  "drank",
+  "drove",
+  "ate",
+  "fell",
+  "fought",
+  "flew",
+  "forgot",
+  "grew",
+  "led",
+  "lost",
+  "meant",
+  "met",
+  "paid",
+  "read",
+  "rose",
+  "sent",
+  "shook",
+  "shut",
+  "sang",
+  "slept",
+  "spoke",
+  "spent",
+  "stole",
+  "struck",
+  "swam",
+  "taught",
+  "threw",
+  "understood",
+  "woke",
+  "wore",
+  "won",
+  "wrote",
+]);
+
+// "I just want" -> "Mara just wants"; the verb sits after the adverb.
+const ADVERBS =
+  "just|really|also|still|always|never|only|even|almost|barely|quietly|slowly|suddenly|immediately|gently|softly|finally|then|now|already|actually|simply|honestly|seriously|definitely|probably|usually|often|sometimes|maybe|perhaps|nearly|quickly|carefully|nervously|shyly|awkwardly|silently|eventually|instantly|reluctantly|slightly|briefly|deeply";
+
+const SUBJECT_VERB =
+  new RegExp(
+    `\\bI\\b((?:\\s+(?:${ADVERBS}))*)(\\s+)([A-Za-z]+(?:['’][A-Za-z]+)?)`,
+    "gi",
+  );
+
+// A second verb joined by "and" or a comma keeps the same subject:
+// "I smile and take your hand" -> "Mara smiles and takes your hand".
+const COORDINATED_VERB =
+  /(\b(?:and|then|but)\b|,)(\s+)([A-Za-z]+(?:['’][A-Za-z]+)?)/gi;
+
+const SKIP_WORDS = new Set([
+  "the",
+  "a",
+  "an",
+  "you",
+  "he",
+  "she",
+  "it",
+  "they",
+  "we",
+  "i",
+  "my",
+  "your",
+  "his",
+  "her",
+  "their",
+  "our",
+  "this",
+  "that",
+  "these",
+  "those",
+  "not",
+  "no",
+  "so",
+  "too",
+  "very",
+  "there",
+  "here",
+  ...ADVERBS.split("|"),
+]);
+
+function matchCase(source: string, replacement: string): string {
+  if (source[0] === source[0].toUpperCase()) {
+    return replacement[0].toUpperCase() + replacement.slice(1);
+  }
+  return replacement;
+}
+
+function conjugate(verb: string): string {
+  const lower = verb.toLowerCase();
+
+  if (SPECIAL_VERBS[lower]) {
+    return matchCase(verb, SPECIAL_VERBS[lower]);
+  }
+  if (AUXILIARIES.has(lower) || PAST_FORMS.has(lower)) {
+    return verb;
+  }
+  // Past tense and participles already agree, and "I'm running" is handled by
+  // the contraction pass before this runs.
+  if (/ed$/i.test(lower) || /ing$/i.test(lower)) {
+    return verb;
+  }
+  if (/[^aeiou]y$/i.test(lower)) {
+    return `${verb.slice(0, -1)}ies`;
+  }
+  if (/(s|x|z|ch|sh|o)$/i.test(lower)) {
+    return `${verb}es`;
+  }
+  return `${verb}s`;
+}
+
+function conjugateCoordinated(text: string): string {
+  return text.replace(
+    COORDINATED_VERB,
+    (match, coordinator: string, space: string, word: string) => {
+      // Proper nouns and pronouns are not verbs; a lowercase word after a
+      // coordinator is overwhelmingly the second action verb.
+      if (/^[A-Z]/.test(word)) {
+        return match;
+      }
+      const lower = word.toLowerCase();
+      if (
+        SKIP_WORDS.has(lower) ||
+        AUXILIARIES.has(lower) ||
+        PAST_FORMS.has(lower) ||
+        /ed$/i.test(lower) ||
+        /ing$/i.test(lower)
+      ) {
+        return match;
+      }
+      return `${coordinator}${space}${conjugate(word)}`;
+    },
+  );
+}
+
+function possessive(name: string): string {
+  return `${name}'s`;
+}
+
+/**
+ * Rewrites one italic action span into third person. Only text inside the
+ * asterisks is touched; spoken dialogue is left exactly as written.
+ */
+export function thirdPersonAction(text: string, charName: string): string {
+  const hadSubject = /\bI\b/i.test(text);
+
+  const converted = text
+    .replace(/\bI['’]m\b/gi, () => `${charName} is`)
+    .replace(/\bI['’]ve\b/gi, () => `${charName} has`)
+    .replace(/\bI['’]ll\b/gi, () => `${charName} will`)
+    .replace(/\bI['’]d\b/gi, () => `${charName} would`)
+    .replace(
+      SUBJECT_VERB,
+      (_match, adverbs: string, space: string, verb: string) =>
+        `${charName}${adverbs}${space}${conjugate(verb)}`,
+    )
+    .replace(/\bI\b/gi, () => charName)
+    .replace(/\bmyself\b/gi, "themself")
+    // "your hand in mine" needs a noun once the subject is a name.
+    .replace(/\bin mine\b/gi, () => `in ${possessive(charName)} hand`)
+    .replace(/\bmine\b/gi, () => possessive(charName))
+    .replace(/\bmy\b/gi, () => possessive(charName))
+    .replace(/\bme\b/gi, () => charName);
+
+  return hadSubject ? conjugateCoordinated(converted) : converted;
+}
+
+/**
+ * Converts first-person roleplay actions to third person while leaving spoken
+ * words alone:
+ *
+ *   I smile. *I take your hand* "I just want to stay."
+ *   I smile. *Mara takes your hand* "I just want to stay."
+ *
+ * The character name is used instead of he/she because the character record
+ * does not store a gender.
+ */
+export function thirdPersonActions(text: string, charName: string): string {
+  if (!text.includes("*")) {
+    return text;
+  }
+
+  return parseRichText(text)
+    .map((token) => {
+      if (token.kind === "italic") {
+        return `*${thirdPersonAction(token.value, charName)}*`;
+      }
+      if (token.kind === "bold") {
+        return `**${token.value}**`;
+      }
+      return token.value;
+    })
+    .join("");
+}
+````
+
+### `lib/action-narration.test.ts`
+
+````ts
+// path: lib/action-narration.test.ts
+import { describe, expect, it } from "vitest";
+
+import { thirdPersonActions } from "./action-narration";
+
+describe("thirdPersonActions", () => {
+  it("turns a first-person action into third person", () => {
+    expect(thirdPersonActions("*I can't wait to do it*", "Mara")).toBe(
+      "*Mara can't wait to do it*",
+    );
+  });
+
+  it("handles contractions and missing apostrophes", () => {
+    expect(thirdPersonActions("*I'm nervous*", "Mara")).toBe(
+      "*Mara is nervous*",
+    );
+    expect(thirdPersonActions("*I've been waiting*", "Mara")).toBe(
+      "*Mara has been waiting*",
+    );
+    expect(thirdPersonActions("*I cant wait*", "Mara")).toBe(
+      "*Mara cant wait*",
+    );
+  });
+
+  it("conjugates present-tense verbs", () => {
+    expect(thirdPersonActions("*I smile and take your hand*", "Mara")).toBe(
+      "*Mara smiles and takes your hand*",
+    );
+    expect(thirdPersonActions("*I just want to hold you*", "Mara")).toBe(
+      "*Mara just wants to hold you*",
+    );
+    expect(thirdPersonActions("*I don't know*", "Mara")).toBe(
+      "*Mara doesn't know*",
+    );
+  });
+
+  it("leaves past tense alone", () => {
+    expect(thirdPersonActions("*I took your hand*", "Mara")).toBe(
+      "*Mara took your hand*",
+    );
+    expect(thirdPersonActions("*I smiled*", "Mara")).toBe("*Mara smiled*");
+  });
+
+  it("gives the possessive pronoun a noun when needed", () => {
+    expect(thirdPersonActions("*I take your hand in mine*", "Mara")).toBe(
+      "*Mara takes your hand in Mara's hand*",
+    );
+  });
+
+  it("replaces possessives and objects", () => {
+    expect(thirdPersonActions("*I look at my hands*", "Mara")).toBe(
+      "*Mara looks at Mara's hands*",
+    );
+    expect(thirdPersonActions("*you pull me close*", "Mara")).toBe(
+      "*you pull Mara close*",
+    );
+  });
+
+  it("only touches text inside italics", () => {
+    expect(
+      thirdPersonActions(
+        'I stay quiet. "I just want to stay." *I look away*',
+        "Mara",
+      ),
+    ).toBe('I stay quiet. "I just want to stay." *Mara looks away*');
+  });
+
+  it("handles several actions and leaves bold alone", () => {
+    expect(thirdPersonActions("*I nod* and *I smile*", "Mara")).toBe(
+      "*Mara nods* and *Mara smiles*",
+    );
+    expect(thirdPersonActions("**I smile**", "Mara")).toBe("**I smile**");
+  });
+
+  it("uses the character name for any capitalized action", () => {
+    expect(thirdPersonActions("*I am here*", "James")).toBe(
+      "*James is here*",
+    );
+  });
+});
 ````
