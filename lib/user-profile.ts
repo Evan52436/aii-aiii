@@ -9,7 +9,6 @@ import { REPLY_MAX_TOKENS } from "@/lib/roleplay";
 export type UserProfile = {
   id: string;
   displayName: string;
-  persona: string;
   temperature: number;
   maxTokens: number;
 };
@@ -23,8 +22,6 @@ export async function getUserProfile(userId: string): Promise<UserProfile> {
 
   const [settings] = await db
     .select({
-      displayName: userSettings.displayName,
-      persona: userSettings.userPersona,
       temperature: userSettings.temperature,
       maxTokens: userSettings.maxTokens,
     })
@@ -34,34 +31,8 @@ export async function getUserProfile(userId: string): Promise<UserProfile> {
 
   return {
     id: userId,
-    displayName:
-      settings?.displayName?.trim() ||
-      user?.displayName?.trim() ||
-      "User",
-    persona: settings?.persona?.trim() ?? "",
+    displayName: user?.displayName?.trim() || "User",
     temperature: settings?.temperature ?? 0.9,
     maxTokens: settings?.maxTokens ?? REPLY_MAX_TOKENS,
   };
-}
-
-export async function saveUserProfile({
-  userId,
-  displayName,
-  persona,
-}: {
-  userId: string;
-  displayName: string;
-  persona: string;
-}): Promise<void> {
-  await db
-    .insert(userSettings)
-    .values({
-      userId,
-      displayName,
-      userPersona: persona,
-    })
-    .onConflictDoUpdate({
-      target: userSettings.userId,
-      set: { displayName, userPersona: persona },
-    });
 }

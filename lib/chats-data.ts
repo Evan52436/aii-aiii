@@ -9,7 +9,9 @@ import type {
   ChatSummaryDto,
 } from "@/lib/chats";
 import { db } from "@/lib/db";
-import { characters, chats, messages } from "@/lib/db/schema";
+import { characters, chats, messages, personas } from "@/lib/db/schema";
+import { getDefaultPersona } from "@/lib/personas-data";
+import type { PersonaSummary } from "@/lib/personas";
 
 function toMessageDto(
   row: typeof messages.$inferSelect,
@@ -26,12 +28,15 @@ export async function createChatForCharacter(
   userId: string,
   character: Pick<CharacterDto, "id" | "name" | "greeting">,
 ) {
+  const persona = await getDefaultPersona(userId);
+
   return db.transaction(async (tx) => {
     const [chat] = await tx
       .insert(chats)
       .values({
         userId,
         characterId: character.id,
+        personaId: persona?.id ?? null,
         title: character.name,
       })
       .returning();
@@ -128,9 +133,14 @@ export async function getChatForUser(
       characterPersona: characters.persona,
       characterExampleDialogue: characters.exampleDialogue,
       characterAvatarUrl: characters.avatarUrl,
+      personaId: personas.id,
+      personaName: personas.name,
+      personaDisplayName: personas.displayName,
+      personaText: personas.persona,
     })
     .from(chats)
     .innerJoin(characters, eq(chats.characterId, characters.id))
+    .leftJoin(personas, eq(chats.personaId, personas.id))
     .where(and(eq(chats.id, id), eq(chats.userId, userId)))
     .limit(1);
 
@@ -144,6 +154,16 @@ export async function getChatForUser(
     .where(and(eq(messages.chatId, id), eq(messages.userId, userId)))
     .orderBy(asc(messages.createdAt), asc(messages.id));
 
+  const persona: PersonaSummary | null =
+    row.personaId && row.personaDisplayName !== null
+      ? {
+          id: row.personaId,
+          name: row.personaName ?? "",
+          display_name: row.personaDisplayName,
+          persona: row.personaText ?? "",
+        }
+      : await getDefaultPersona(userId);
+
   return {
     id: row.id,
     title: row.title || row.characterName,
@@ -156,10 +176,48 @@ export async function getChatForUser(
       example_dialogue: row.characterExampleDialogue,
       avatar_url: row.characterAvatarUrl,
     },
+    persona,
     last_message: chatMessages.at(-1)?.content ?? null,
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
     messages: chatMessages.map(toMessageDto),
+  };
+}
+
+export async function updateChatPersona({
+  chatId,
+  userId,
+  personaId,
+}: {
+  chatId: string;
+  userId: string;
+  personaId: string;
+}): Promise<PersonaSummary | null> {
+  const [persona] = await db
+    .select()
+    .from(personas)
+    .where(and(eq(personas.id, personaId), eq(personas.userId, userId)))
+    .limit(1);
+
+  if (!persona) {
+    return null;
+  }
+
+  const [updated] = await db
+    .update(chats)
+    .set({ personaId: persona.id })
+    .where(and(eq(chats.id, chatId), eq(chats.userId, userId)))
+    .returning({ id: chats.id });
+
+  if (!updated) {
+    return null;
+  }
+
+  return {
+    id: persona.id,
+    name: persona.name,
+    display_name: persona.displayName,
+    persona: persona.persona,
   };
 }
 

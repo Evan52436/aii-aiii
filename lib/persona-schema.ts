@@ -5,7 +5,17 @@ import { z } from "zod";
 // leaves room in CONTEXT_BUDGET for the actual conversation.
 export const USER_PERSONA_MAX_CHARS = 600;
 
-export const userSettingsInputSchema = z.object({
+export const PERSONA_NAME_MAX_CHARS = 40;
+
+export const personaInputSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "Give this persona a label.")
+    .max(
+      PERSONA_NAME_MAX_CHARS,
+      `Keep the label to ${PERSONA_NAME_MAX_CHARS} characters or fewer.`,
+    ),
   displayName: z
     .string()
     .trim()
@@ -20,4 +30,4 @@ export const userSettingsInputSchema = z.object({
     ),
 });
 
-export type UserSettingsInput = z.infer<typeof userSettingsInputSchema>;
+export type PersonaInput = z.infer<typeof personaInputSchema>;

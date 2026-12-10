@@ -65,6 +65,12 @@ export async function POST(request: Request, context: RouteContext) {
     }
 
     const profile = await getUserProfile(userId);
+    const persona = chat.persona;
+    // The selected persona names and describes you to the character. Without
+    // one, fall back to the account name and an empty description.
+    const userName = persona?.display_name.trim() || profile.displayName;
+    const userPersona = persona?.persona ?? "";
+
     const systemPrompt = buildSystemPrompt({
       character: {
         name: chat.character.name,
@@ -73,8 +79,8 @@ export async function POST(request: Request, context: RouteContext) {
         persona: chat.character.persona,
         exampleDialogue: chat.character.example_dialogue,
       },
-      userName: profile.displayName,
-      userPersona: profile.persona,
+      userName,
+      userPersona,
     });
 
     const history = [
@@ -90,16 +96,13 @@ export async function POST(request: Request, context: RouteContext) {
       history,
       budget: parseContextBudget(process.env.CONTEXT_BUDGET),
       reserve: REPLY_MAX_TOKENS + 64,
-      replyDirective: buildReplyDirective(
-        chat.character.name,
-        profile.displayName,
-      ),
+      replyDirective: buildReplyDirective(chat.character.name, userName),
     });
 
     const rawReply = await callChatCompletion({
       messages: prompt,
       temperature: profile.temperature,
-      stop: buildStopSequences(profile.displayName),
+      stop: buildStopSequences(userName),
     });
 
     const reply = cleanReply(rawReply, chat.character.name);

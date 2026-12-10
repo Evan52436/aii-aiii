@@ -58,6 +58,11 @@ export const chats = pgTable(
     characterId: uuid("character_id")
       .notNull()
       .references(() => characters.id, { onDelete: "cascade" }),
+    // Which of your personas this scene uses. Null falls back to the account
+    // default persona.
+    personaId: uuid("persona_id").references(() => personas.id, {
+      onDelete: "set null",
+    }),
     title: text("title").notNull().default(""),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -96,10 +101,31 @@ export const messages = pgTable(
   ],
 );
 
+export const personas = pgTable(
+  "personas",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull(),
+    // Label shown in the persona picker, so several identities can coexist.
+    name: text("name").notNull(),
+    // The name the character actually uses when it addresses you.
+    displayName: text("display_name").notNull().default(""),
+    persona: text("persona").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("personas_user_idx").on(table.userId)],
+);
+
 export const userSettings = pgTable("user_settings", {
   userId: uuid("user_id").primaryKey(),
-  displayName: text("display_name").notNull().default(""),
-  userPersona: text("user_persona").notNull().default(""),
+  defaultPersonaId: uuid("default_persona_id").references(() => personas.id, {
+    onDelete: "set null",
+  }),
   temperature: real("temperature").notNull().default(0.9),
   maxTokens: integer("max_tokens").notNull().default(512),
 });

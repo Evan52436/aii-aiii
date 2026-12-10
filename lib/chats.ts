@@ -18,6 +18,8 @@ export type ChatMessageDto = {
   created_at: string;
 };
 
+import type { PersonaSummary } from "@/lib/personas";
+
 export type ChatSummaryDto = {
   id: string;
   title: string;
@@ -29,5 +31,6 @@ export type ChatSummaryDto = {
 
 export type ChatDetailDto = Omit<ChatSummaryDto, "character"> & {
   character: ChatCharacterFullDto;
+  persona: PersonaSummary | null;
   messages: ChatMessageDto[];
 };

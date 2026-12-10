@@ -1,6 +1,6 @@
 # Greenroom - Milestone 3 handoff
 
-Generated from the working tree. Chat core: chat list, fullscreen mobile chat, message persistence, prompt assembly, direct-answer prompt guard, stop sequences, non-streaming replies, *italic* roleplay rendering, and tests. Profile login, streaming, regenerate/swipes, settings, import/export, and rate limiting remain out of scope.
+Generated from the working tree. Chat core: chat list, fullscreen mobile chat, message persistence, prompt assembly, direct-answer prompt guard, stop sequences, non-streaming replies, *italic* roleplay rendering, and tests. Multiple personas with a default and a per-chat picker. Profile login, streaming, regenerate/swipes, import/export, and rate limiting remain out of scope.
 
 ## File tree
 
@@ -18,12 +18,15 @@ Generated from the working tree. Chat core: chat list, fullscreen mobile chat, m
 - `app/api/chats/route.ts`
 - `app/api/chats/[id]/route.ts`
 - `app/api/chats/[id]/messages/route.ts`
-- `app/api/settings/route.ts`
+- `app/api/personas/route.ts`
+- `app/api/personas/[id]/route.ts`
+- `app/api/personas/[id]/default/route.ts`
 - `components/app-chrome.tsx`
+- `components/chat-persona-button.tsx`
 - `components/chat-view.tsx`
+- `components/persona-manager.tsx`
 - `components/nav.tsx`
 - `components/start-chat-button.tsx`
-- `components/user-persona-form.tsx`
 - `components/ui/avatar.tsx`
 - `lib/auth.ts`
 - `lib/chat-prompt.ts`
@@ -31,19 +34,23 @@ Generated from the working tree. Chat core: chat list, fullscreen mobile chat, m
 - `lib/chat-schema.ts`
 - `lib/chats.ts`
 - `lib/chats-data.ts`
+- `lib/persona-schema.ts`
+- `lib/persona-schema.test.ts`
+- `lib/personas.ts`
+- `lib/personas-data.ts`
 - `lib/llm.ts`
 - `lib/rich-text.ts`
 - `lib/rich-text.test.ts`
 - `lib/roleplay.ts`
 - `lib/roleplay.test.ts`
-- `lib/settings-schema.ts`
-- `lib/settings-schema.test.ts`
 - `lib/user-profile.ts`
+- `lib/db/schema.ts`
+- `drizzle/0002_famous_forge.sql`
 - `scripts/overnight.sh`
 - `scripts/point-model.sh`
 - `vitest.config.mts`
 
-No database migration was added in M3. The `chats`, `messages`, and `user_settings` tables already exist in `drizzle/0000_cuddly_killer_shrike.sql`; `users` is in `drizzle/0001_happy_lockheed.sql`.
+Migration `drizzle/0002_famous_forge.sql` adds the `personas` table, `chats.persona_id`, and `user_settings.default_persona_id`, backfills one persona per user from the old name/persona columns, assigns it to every existing chat, then drops those columns. `chats`, `messages`, and `user_settings` came from `0000_cuddly_killer_shrike.sql`; `users` is in `0001_happy_lockheed.sql`.
 
 ## Full files
 
@@ -113,9 +120,13 @@ rate limiting arrive later.
   and tag filtering
 - Live persona token estimate (`chars / 4`), greeting length warning, and field
   hints/placeholders
-- `/settings` for your display name and persona: what the character knows about
-  you, who you are, and how you met. It joins the cached system prompt, so it
-  costs nothing on later replies
+- `/settings` for multiple personas: each one has a picker label, the name the
+  character calls you, and what it knows about you, who you are, and how you
+  met. The persona joins the cached system prompt, so it costs nothing on later
+  replies
+- Per-chat persona picker on `/chats/[id]`: the character in that scene reads the
+  selected persona, so the same character can know you under different names
+  and histories. A chat without one falls back to the default persona
 - `/chats` conversation list with the latest reply and updated date
 - `/chats/[id]` fullscreen chat screen with saved history, greeting, optimistic
   send, a typing indicator while the model answers, and *italic* rendering for
@@ -126,7 +137,7 @@ rate limiting arrive later.
 - Toast notifications, skeleton loaders, and empty states with calls to action
 - Password gate with a signed, httpOnly session cookie verified in middleware
 - Postgres schema and migrations for `users`, `characters`, `chats`,
-  `messages`, and `user_settings`
+  `messages`, `personas`, and `user_settings`
 - Roleplay and prompt helpers with Vitest coverage for trimming, reply cleanup,
   prompt assembly, and history fitting
 
@@ -624,10 +635,16 @@ persona.
   currently selected swipe. Both are in place for regenerate support.
 - `messages` also carries `user_id`. The column list in the original brief does
   not show it, but the "user_id on all tables" rule wins.
-- Chat prompt assembly reads `user_settings` for the display name, user persona,
-  and temperature. The `/settings` page edits the name and persona through
-  `PUT /api/settings`. A missing row falls back to `"User"`, an empty persona,
-  and `0.9`.
+- `personas` holds every identity you roleplay as. `chats.persona_id` picks one
+  for a scene; `user_settings.default_persona_id` is used when a chat has none
+  (or after the selected persona is deleted). Both foreign keys are
+  `ON DELETE SET NULL`.
+- Chat prompt assembly reads the chat's persona for the display name and
+  description, then `user_settings` for temperature. A missing persona falls
+  back to the default, then to `"User"` with an empty description.
+- Migration `0002` backfills one persona per user from the old
+  `user_settings.display_name` / `user_persona` columns, assigns it to every
+  existing chat, and then drops those two columns.
 - Per-chat generation settings are not stored yet. `user_settings` holds the
   user defaults; the per-chat drawer arrives in milestone 4.
 - The migrations use `gen_random_uuid()`, available on Postgres 13 and newer,
@@ -659,18 +676,20 @@ app/
     characters/         My Characters, detail, edit
     create/             character form
     chats/              conversation list and chat screen
-    settings/           appearance, your persona, and account
+    settings/           appearance, persona manager, and account
   api/
     auth/               login and logout
     characters/         character CRUD
-    chats/              chat list, chat detail, send message
-    settings/           your display name and persona
+    chats/              chat list, chat detail, send message, switch persona
+    personas/           persona CRUD and default selection
   login/                password gate
   globals.css           theme tokens and base styles
 components/
   app-chrome.tsx        app shell, fullscreen chat mode, mobile chrome
   character-*.tsx       card, browser, form, actions
   chat-view.tsx         fullscreen chat history, composer, typing indicator
+  chat-persona-button.tsx  per-chat persona picker
+  persona-manager.tsx   persona list, editor, default selection
   start-chat-button.tsx creates a chat from a character page
   ui/                   Button, Input, Textarea, Card, Modal, Toast, Skeleton,
                         Tag, Avatar
@@ -682,13 +701,16 @@ lib/
   character-schema.ts   shared Zod validation
   characters.ts         DTO mapping and pure helpers
   characters-data.ts    server-only character queries
-  chat-schema.ts        shared chat message validation
+  chat-schema.ts        shared chat message and persona-selection validation
   chat-prompt.ts        system prompt and history budget assembly
   chats.ts              chat DTO types
   chats-data.ts         server-only chat and message queries
   llm.ts                server-only OpenAI-compatible chat call
   rich-text.ts          roleplay *italic* and **bold** tokenizer
-  user-profile.ts       display name, persona, and generation defaults
+  persona-schema.ts     shared persona validation
+  personas.ts           persona DTO types
+  personas-data.ts      server-only persona queries and default handling
+  user-profile.ts       account name and generation defaults
   roleplay.ts           prompt rules, stop sequences, token estimate, trimmer
   db/schema.ts          Drizzle schema
   db/index.ts           Postgres client
@@ -741,6 +763,16 @@ middleware.ts           redirects unauthenticated requests
 19. Toggle the theme. The neutral palette inverts and the choice persists.
 20. Run `bun run test`, `bun run typecheck`, and `bun run build`.
 21. Run `grep -ri "gradient" app components` and confirm it returns nothing.
+22. In `/settings`, create two personas with different names and descriptions.
+    The first is marked Default; edit a persona and confirm the list updates.
+23. Press Default on the second persona. Open a new chat and confirm it starts
+    with the second persona.
+24. In an existing chat, open the persona button in the header, pick the other
+    persona, and send a message. The reply uses the new name.
+25. Delete the default persona. The oldest remaining persona becomes the
+    default, and chats that used the deleted one fall back to it.
+26. Delete every persona. Sending a message still works and addresses you as
+    &quot;User&quot; with no persona description.
 
 ## Not in this milestone
 
@@ -963,6 +995,7 @@ import { ChatView } from "@/components/chat-view";
 import { getCurrentUserId } from "@/lib/auth";
 import { isUuid } from "@/lib/character-schema";
 import { getChatForUser } from "@/lib/chats-data";
+import { listPersonas } from "@/lib/personas-data";
 
 export const dynamic = "force-dynamic";
 
@@ -981,7 +1014,10 @@ export default async function ChatPage({
   }
 
   const userId = await getCurrentUserId();
-  const chat = await getChatForUser(id, userId);
+  const [chat, personas] = await Promise.all([
+    getChatForUser(id, userId),
+    listPersonas(userId),
+  ]);
 
   if (!chat) {
     notFound();
@@ -992,6 +1028,8 @@ export default async function ChatPage({
       chatId={chat.id}
       character={chat.character}
       initialMessages={chat.messages}
+      initialPersona={chat.persona}
+      personas={personas}
     />
   );
 }
@@ -1149,10 +1187,10 @@ export default function RootLayout({
 import type { Metadata } from "next";
 
 import { LogoutButton } from "@/components/logout-button";
+import { PersonaManager } from "@/components/persona-manager";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { UserPersonaForm } from "@/components/user-persona-form";
 import { getCurrentUserId } from "@/lib/auth";
-import { getUserProfile } from "@/lib/user-profile";
+import { listPersonas } from "@/lib/personas-data";
 
 export const metadata: Metadata = {
   title: "Settings",
@@ -1162,7 +1200,7 @@ export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
   const userId = await getCurrentUserId();
-  const profile = await getUserProfile(userId);
+  const personas = await listPersonas(userId);
 
   return (
     <div className="max-w-2xl">
@@ -1200,15 +1238,13 @@ export default async function SettingsPage() {
             You, in the story
           </h2>
           <p className="mt-1 text-sm leading-6 text-muted">
-            The character reads this before every reply, so it can treat you as
-            a person with a history rather than a stranger. It is part of the
-            prompt that is cached after the first message in a chat, so later
-            replies are not slower.
+            Build a persona for each role you play. A character reads the one
+            picked in its chat before every reply, so it treats you as a person
+            with a history rather than a stranger. It is part of the prompt that
+            is cached after the first message in a chat, so later replies are
+            not slower.
           </p>
-          <UserPersonaForm
-            initialDisplayName={profile.displayName}
-            initialPersona={profile.persona}
-          />
+          <PersonaManager initialPersonas={personas} />
         </section>
 
         <section
@@ -1236,7 +1272,8 @@ export default async function SettingsPage() {
           </h2>
           <p className="mt-1 text-sm leading-6 text-muted">
             Temperature stays at 0.9 and reply length is capped at 70 tokens.
-            A missing persona falls back to a neutral &quot;User&quot;.
+            A chat without a persona falls back to the default one, then to a
+            neutral &quot;User&quot;.
           </p>
         </section>
       </div>
@@ -1341,8 +1378,9 @@ export async function POST(request: Request) {
 import { NextResponse } from "next/server";
 
 import { getCurrentUserId } from "@/lib/auth";
-import { isUuid } from "@/lib/character-schema";
-import { getChatForUser } from "@/lib/chats-data";
+import { isUuid, toFieldErrors } from "@/lib/character-schema";
+import { chatPersonaInputSchema } from "@/lib/chat-schema";
+import { getChatForUser, updateChatPersona } from "@/lib/chats-data";
 
 export const dynamic = "force-dynamic";
 
@@ -1373,6 +1411,56 @@ export async function GET(_request: Request, context: RouteContext) {
     console.error("GET /api/chats/[id] failed", error);
     return NextResponse.json(
       { error: "Could not load the chat." },
+      { status: 500 },
+    );
+  }
+}
+
+export async function PUT(request: Request, context: RouteContext) {
+  try {
+    const userId = await getCurrentUserId();
+    const { id } = await context.params;
+
+    if (!isUuid(id)) {
+      return notFound();
+    }
+
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Send the persona as JSON." },
+        { status: 400 },
+      );
+    }
+
+    const parsed = chatPersonaInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error: "Choose a valid persona.",
+          fields: toFieldErrors(parsed.error),
+        },
+        { status: 400 },
+      );
+    }
+
+    const persona = await updateChatPersona({
+      chatId: id,
+      userId,
+      personaId: parsed.data.persona_id,
+    });
+
+    if (!persona) {
+      return notFound();
+    }
+
+    return NextResponse.json({ persona });
+  } catch (error) {
+    console.error("PUT /api/chats/[id] failed", error);
+    return NextResponse.json(
+      { error: "Could not switch the persona." },
       { status: 500 },
     );
   }
@@ -1450,6 +1538,12 @@ export async function POST(request: Request, context: RouteContext) {
     }
 
     const profile = await getUserProfile(userId);
+    const persona = chat.persona;
+    // The selected persona names and describes you to the character. Without
+    // one, fall back to the account name and an empty description.
+    const userName = persona?.display_name.trim() || profile.displayName;
+    const userPersona = persona?.persona ?? "";
+
     const systemPrompt = buildSystemPrompt({
       character: {
         name: chat.character.name,
@@ -1458,8 +1552,8 @@ export async function POST(request: Request, context: RouteContext) {
         persona: chat.character.persona,
         exampleDialogue: chat.character.example_dialogue,
       },
-      userName: profile.displayName,
-      userPersona: profile.persona,
+      userName,
+      userPersona,
     });
 
     const history = [
@@ -1475,16 +1569,13 @@ export async function POST(request: Request, context: RouteContext) {
       history,
       budget: parseContextBudget(process.env.CONTEXT_BUDGET),
       reserve: REPLY_MAX_TOKENS + 64,
-      replyDirective: buildReplyDirective(
-        chat.character.name,
-        profile.displayName,
-      ),
+      replyDirective: buildReplyDirective(chat.character.name, userName),
     });
 
     const rawReply = await callChatCompletion({
       messages: prompt,
       temperature: profile.temperature,
-      stop: buildStopSequences(profile.displayName),
+      stop: buildStopSequences(userName),
     });
 
     const reply = cleanReply(rawReply, chat.character.name);
@@ -1595,11 +1686,13 @@ import {
   type KeyboardEvent,
 } from "react";
 
+import { ChatPersonaButton } from "@/components/chat-persona-button";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import type { ChatCharacterFullDto, ChatMessageDto } from "@/lib/chats";
+import type { PersonaSummary } from "@/lib/personas";
 import { parseRichText } from "@/lib/rich-text";
 import { cn } from "@/lib/utils";
 
@@ -1632,13 +1725,18 @@ export function ChatView({
   chatId,
   character,
   initialMessages,
+  initialPersona,
+  personas,
 }: {
   chatId: string;
   character: ChatCharacterFullDto;
   initialMessages: ChatMessageDto[];
+  initialPersona: PersonaSummary | null;
+  personas: PersonaSummary[];
 }) {
   const toast = useToast();
   const [messages, setMessages] = useState(initialMessages);
+  const [persona, setPersona] = useState(initialPersona);
   const [input, setInput] = useState("");
   const [pending, setPending] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -1771,7 +1869,7 @@ export function ChatView({
         height: "var(--chat-height, 100dvh)",
       }}
     >
-      <header className="grid h-16 shrink-0 grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 border-b border-neutral-800 px-2 md:h-[72px] md:px-4">
+      <header className="grid h-16 shrink-0 grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-2 border-b border-neutral-800 px-2 md:h-[72px] md:px-4">
         <Link
           href="/chats"
           aria-label="Back to chats"
@@ -1795,7 +1893,12 @@ export function ChatView({
           </span>
         </Link>
 
-        <span aria-hidden="true" />
+        <ChatPersonaButton
+          chatId={chatId}
+          personas={personas}
+          current={persona}
+          onChange={setPersona}
+        />
       </header>
 
       <div
@@ -2806,6 +2909,10 @@ export const chatMessageInputSchema = z.object({
 });
 
 export type ChatMessageInput = z.infer<typeof chatMessageInputSchema>;
+
+export const chatPersonaInputSchema = z.object({
+  persona_id: z.string().uuid("Choose a valid persona."),
+});
 ````
 
 ### `lib/chats.ts`
@@ -2832,6 +2939,8 @@ export type ChatMessageDto = {
   created_at: string;
 };
 
+import type { PersonaSummary } from "@/lib/personas";
+
 export type ChatSummaryDto = {
   id: string;
   title: string;
@@ -2843,6 +2952,7 @@ export type ChatSummaryDto = {
 
 export type ChatDetailDto = Omit<ChatSummaryDto, "character"> & {
   character: ChatCharacterFullDto;
+  persona: PersonaSummary | null;
   messages: ChatMessageDto[];
 };
 ````
@@ -2862,7 +2972,9 @@ import type {
   ChatSummaryDto,
 } from "@/lib/chats";
 import { db } from "@/lib/db";
-import { characters, chats, messages } from "@/lib/db/schema";
+import { characters, chats, messages, personas } from "@/lib/db/schema";
+import { getDefaultPersona } from "@/lib/personas-data";
+import type { PersonaSummary } from "@/lib/personas";
 
 function toMessageDto(
   row: typeof messages.$inferSelect,
@@ -2879,12 +2991,15 @@ export async function createChatForCharacter(
   userId: string,
   character: Pick<CharacterDto, "id" | "name" | "greeting">,
 ) {
+  const persona = await getDefaultPersona(userId);
+
   return db.transaction(async (tx) => {
     const [chat] = await tx
       .insert(chats)
       .values({
         userId,
         characterId: character.id,
+        personaId: persona?.id ?? null,
         title: character.name,
       })
       .returning();
@@ -2981,9 +3096,14 @@ export async function getChatForUser(
       characterPersona: characters.persona,
       characterExampleDialogue: characters.exampleDialogue,
       characterAvatarUrl: characters.avatarUrl,
+      personaId: personas.id,
+      personaName: personas.name,
+      personaDisplayName: personas.displayName,
+      personaText: personas.persona,
     })
     .from(chats)
     .innerJoin(characters, eq(chats.characterId, characters.id))
+    .leftJoin(personas, eq(chats.personaId, personas.id))
     .where(and(eq(chats.id, id), eq(chats.userId, userId)))
     .limit(1);
 
@@ -2997,6 +3117,16 @@ export async function getChatForUser(
     .where(and(eq(messages.chatId, id), eq(messages.userId, userId)))
     .orderBy(asc(messages.createdAt), asc(messages.id));
 
+  const persona: PersonaSummary | null =
+    row.personaId && row.personaDisplayName !== null
+      ? {
+          id: row.personaId,
+          name: row.personaName ?? "",
+          display_name: row.personaDisplayName,
+          persona: row.personaText ?? "",
+        }
+      : await getDefaultPersona(userId);
+
   return {
     id: row.id,
     title: row.title || row.characterName,
@@ -3009,10 +3139,48 @@ export async function getChatForUser(
       example_dialogue: row.characterExampleDialogue,
       avatar_url: row.characterAvatarUrl,
     },
+    persona,
     last_message: chatMessages.at(-1)?.content ?? null,
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
     messages: chatMessages.map(toMessageDto),
+  };
+}
+
+export async function updateChatPersona({
+  chatId,
+  userId,
+  personaId,
+}: {
+  chatId: string;
+  userId: string;
+  personaId: string;
+}): Promise<PersonaSummary | null> {
+  const [persona] = await db
+    .select()
+    .from(personas)
+    .where(and(eq(personas.id, personaId), eq(personas.userId, userId)))
+    .limit(1);
+
+  if (!persona) {
+    return null;
+  }
+
+  const [updated] = await db
+    .update(chats)
+    .set({ personaId: persona.id })
+    .where(and(eq(chats.id, chatId), eq(chats.userId, userId)))
+    .returning({ id: chats.id });
+
+  if (!updated) {
+    return null;
+  }
+
+  return {
+    id: persona.id,
+    name: persona.name,
+    display_name: persona.displayName,
+    persona: persona.persona,
   };
 }
 
@@ -3697,7 +3865,6 @@ import { REPLY_MAX_TOKENS } from "@/lib/roleplay";
 export type UserProfile = {
   id: string;
   displayName: string;
-  persona: string;
   temperature: number;
   maxTokens: number;
 };
@@ -3711,8 +3878,6 @@ export async function getUserProfile(userId: string): Promise<UserProfile> {
 
   const [settings] = await db
     .select({
-      displayName: userSettings.displayName,
-      persona: userSettings.userPersona,
       temperature: userSettings.temperature,
       maxTokens: userSettings.maxTokens,
     })
@@ -3722,36 +3887,10 @@ export async function getUserProfile(userId: string): Promise<UserProfile> {
 
   return {
     id: userId,
-    displayName:
-      settings?.displayName?.trim() ||
-      user?.displayName?.trim() ||
-      "User",
-    persona: settings?.persona?.trim() ?? "",
+    displayName: user?.displayName?.trim() || "User",
     temperature: settings?.temperature ?? 0.9,
     maxTokens: settings?.maxTokens ?? REPLY_MAX_TOKENS,
   };
-}
-
-export async function saveUserProfile({
-  userId,
-  displayName,
-  persona,
-}: {
-  userId: string;
-  displayName: string;
-  persona: string;
-}): Promise<void> {
-  await db
-    .insert(userSettings)
-    .values({
-      userId,
-      displayName,
-      userPersona: persona,
-    })
-    .onConflictDoUpdate({
-      target: userSettings.userId,
-      set: { displayName, userPersona: persona },
-    });
 }
 ````
 
@@ -3805,314 +3944,6 @@ grep -ri "gradient" app components
 12. Delete a character with chats. The conversations disappear from `/chats`.
 13. Resize to 360px. The chat header and composer fit, tap targets are at least 44px, and there is no horizontal scroll.
 14. Toggle the theme. The neutral palette inverts and the choice persists in both the chat and the rest of the shell.
-
-### `app/api/settings/route.ts`
-
-````ts
-// path: app/api/settings/route.ts
-import { NextResponse } from "next/server";
-
-import { getCurrentUserId } from "@/lib/auth";
-import { toFieldErrors } from "@/lib/character-schema";
-import { userSettingsInputSchema } from "@/lib/settings-schema";
-import { getUserProfile, saveUserProfile } from "@/lib/user-profile";
-
-export const dynamic = "force-dynamic";
-
-export async function GET() {
-  try {
-    const userId = await getCurrentUserId();
-    const profile = await getUserProfile(userId);
-
-    return NextResponse.json({
-      settings: {
-        displayName: profile.displayName,
-        persona: profile.persona,
-      },
-    });
-  } catch (error) {
-    console.error("GET /api/settings failed", error);
-    return NextResponse.json(
-      { error: "Could not load your persona." },
-      { status: 500 },
-    );
-  }
-}
-
-export async function PUT(request: Request) {
-  try {
-    const userId = await getCurrentUserId();
-
-    let body: unknown;
-    try {
-      body = await request.json();
-    } catch {
-      return NextResponse.json(
-        { error: "Send your settings as JSON." },
-        { status: 400 },
-      );
-    }
-
-    const parsed = userSettingsInputSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json(
-        {
-          error: "Check the highlighted fields.",
-          fields: toFieldErrors(parsed.error),
-        },
-        { status: 400 },
-      );
-    }
-
-    await saveUserProfile({
-      userId,
-      displayName: parsed.data.displayName,
-      persona: parsed.data.persona,
-    });
-
-    return NextResponse.json({
-      settings: {
-        displayName: parsed.data.displayName,
-        persona: parsed.data.persona,
-      },
-    });
-  } catch (error) {
-    console.error("PUT /api/settings failed", error);
-    return NextResponse.json(
-      { error: "Could not save your persona." },
-      { status: 500 },
-    );
-  }
-}
-````
-
-### `components/user-persona-form.tsx`
-
-````tsx
-// path: components/user-persona-form.tsx
-"use client";
-
-import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
-
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { useToast } from "@/components/ui/toast";
-import { toFieldErrors } from "@/lib/character-schema";
-import { estimateTokens } from "@/lib/roleplay";
-import {
-  USER_PERSONA_MAX_CHARS,
-  userSettingsInputSchema,
-} from "@/lib/settings-schema";
-
-export function UserPersonaForm({
-  initialDisplayName,
-  initialPersona,
-}: {
-  initialDisplayName: string;
-  initialPersona: string;
-}) {
-  const router = useRouter();
-  const toast = useToast();
-  const [displayName, setDisplayName] = useState(initialDisplayName);
-  const [persona, setPersona] = useState(initialPersona);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [pending, setPending] = useState(false);
-
-  const personaTokens = estimateTokens(persona);
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setFieldErrors({});
-
-    const parsed = userSettingsInputSchema.safeParse({ displayName, persona });
-    if (!parsed.success) {
-      const fields = toFieldErrors(parsed.error);
-      setFieldErrors(fields);
-      toast.error(Object.values(fields)[0] ?? "Check the highlighted fields.");
-      return;
-    }
-
-    setPending(true);
-
-    try {
-      const response = await fetch("/api/settings", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(parsed.data),
-      });
-      const data = (await response.json().catch(() => null)) as
-        | { settings?: { displayName: string; persona: string }; error?: string; fields?: Record<string, string> }
-        | null;
-
-      if (!response.ok || !data?.settings) {
-        if (data?.fields) setFieldErrors(data.fields);
-        toast.error(data?.error ?? "Could not save your persona.");
-        return;
-      }
-
-      setDisplayName(data.settings.displayName);
-      setPersona(data.settings.persona);
-      toast.success("Persona saved. New replies will use it.");
-      router.refresh();
-    } catch {
-      toast.error("The server did not answer. Try again.");
-    } finally {
-      setPending(false);
-    }
-  }
-
-  return (
-    <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-5">
-      <div>
-        <label htmlFor="displayName" className="text-sm font-medium">
-          Your name
-        </label>
-        <p id="displayName-hint" className="mt-1 text-xs leading-5 text-muted">
-          The character uses this name when it talks to you.
-        </p>
-        <Input
-          id="displayName"
-          name="displayName"
-          className="mt-2"
-          value={displayName}
-          onChange={(event) => setDisplayName(event.target.value)}
-          maxLength={40}
-          placeholder="Ada"
-          aria-invalid={fieldErrors.displayName ? true : undefined}
-          aria-describedby="displayName-hint"
-        />
-        {fieldErrors.displayName ? (
-          <p role="alert" className="mt-1 text-xs text-neutral-300">
-            {fieldErrors.displayName}
-          </p>
-        ) : null}
-      </div>
-
-      <div>
-        <div className="flex items-baseline justify-between gap-3">
-          <label htmlFor="persona" className="text-sm font-medium">
-            About you
-          </label>
-          <span className="text-xs text-muted">
-            {persona.length}/{USER_PERSONA_MAX_CHARS}
-          </span>
-        </div>
-        <p id="persona-hint" className="mt-1 text-xs leading-5 text-muted">
-          A few facts the character should keep in mind: who you are, what you
-          look like, how you know each other. Written from the character&apos;s
-          point of view.
-        </p>
-        <Textarea
-          id="persona"
-          name="persona"
-          className="mt-2"
-          value={persona}
-          onChange={(event) => setPersona(event.target.value)}
-          maxLength={USER_PERSONA_MAX_CHARS}
-          placeholder="A cartographer in her thirties who distrusts maps. You met Mara at the harbour two winters ago."
-          aria-invalid={fieldErrors.persona ? true : undefined}
-          aria-describedby="persona-hint"
-        />
-        {fieldErrors.persona ? (
-          <p role="alert" className="mt-1 text-xs text-neutral-300">
-            {fieldErrors.persona}
-          </p>
-        ) : (
-          <p className="mt-1 text-xs text-muted">
-            About {personaTokens} tokens. This is read once per chat, so it does
-            not slow down later replies.
-          </p>
-        )}
-      </div>
-
-      <Button type="submit" disabled={pending}>
-        {pending ? "Saving..." : "Save persona"}
-      </Button>
-    </form>
-  );
-}
-````
-
-### `lib/settings-schema.ts`
-
-````ts
-// path: lib/settings-schema.ts
-import { z } from "zod";
-
-// The persona is pasted into the system prompt, which is prefilled once per
-// chat and cached afterwards. Keeping it short bounds the cold-start cost and
-// leaves room in CONTEXT_BUDGET for the actual conversation.
-export const USER_PERSONA_MAX_CHARS = 600;
-
-export const userSettingsInputSchema = z.object({
-  displayName: z
-    .string()
-    .trim()
-    .min(1, "Add the name the character should call you.")
-    .max(40, "Keep the name to 40 characters or fewer."),
-  persona: z
-    .string()
-    .trim()
-    .max(
-      USER_PERSONA_MAX_CHARS,
-      `Keep the persona to ${USER_PERSONA_MAX_CHARS} characters so it does not crowd out the chat history.`,
-    ),
-});
-
-export type UserSettingsInput = z.infer<typeof userSettingsInputSchema>;
-````
-
-### `lib/settings-schema.test.ts`
-
-````ts
-// path: lib/settings-schema.test.ts
-import { describe, expect, it } from "vitest";
-
-import { USER_PERSONA_MAX_CHARS, userSettingsInputSchema } from "./settings-schema";
-
-describe("userSettingsInputSchema", () => {
-  it("trims the name and persona", () => {
-    const parsed = userSettingsInputSchema.parse({
-      displayName: "  Ada  ",
-      persona: "  A cartographer.  ",
-    });
-
-    expect(parsed).toEqual({
-      displayName: "Ada",
-      persona: "A cartographer.",
-    });
-  });
-
-  it("requires a name", () => {
-    const result = userSettingsInputSchema.safeParse({
-      displayName: "   ",
-      persona: "",
-    });
-
-    expect(result.success).toBe(false);
-  });
-
-  it("allows an empty persona", () => {
-    const result = userSettingsInputSchema.safeParse({
-      displayName: "Ada",
-      persona: "",
-    });
-
-    expect(result.success).toBe(true);
-  });
-
-  it("rejects a persona longer than the cap", () => {
-    const result = userSettingsInputSchema.safeParse({
-      displayName: "Ada",
-      persona: "x".repeat(USER_PERSONA_MAX_CHARS + 1),
-    });
-
-    expect(result.success).toBe(false);
-  });
-});
-````
 
 ### `colab/greenroom-gpu.ipynb`
 
@@ -4935,4 +4766,1253 @@ Unit=greenroom-power-guard.service
 
 [Install]
 WantedBy=timers.target
+````
+
+### `lib/db/schema.ts`
+
+````ts
+// path: lib/db/schema.ts
+import { sql } from "drizzle-orm";
+import {
+  boolean,
+  index,
+  integer,
+  pgEnum,
+  pgTable,
+  real,
+  text,
+  timestamp,
+  uuid,
+  type AnyPgColumn,
+} from "drizzle-orm/pg-core";
+
+export const characterVisibility = pgEnum("character_visibility", [
+  "private",
+  "public",
+]);
+
+export const messageRole = pgEnum("message_role", ["user", "assistant"]);
+
+export const users = pgTable("users", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  displayName: text("display_name").notNull().default(""),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const characters = pgTable("characters", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull(),
+  name: text("name").notNull(),
+  tagline: text("tagline").notNull().default(""),
+  description: text("description").notNull().default(""),
+  persona: text("persona").notNull().default(""),
+  greeting: text("greeting").notNull().default(""),
+  exampleDialogue: text("example_dialogue").notNull().default(""),
+  avatarUrl: text("avatar_url"),
+  tags: text("tags")
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
+  visibility: characterVisibility("visibility").notNull().default("private"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const chats = pgTable(
+  "chats",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull(),
+    characterId: uuid("character_id")
+      .notNull()
+      .references(() => characters.id, { onDelete: "cascade" }),
+    // Which of your personas this scene uses. Null falls back to the account
+    // default persona.
+    personaId: uuid("persona_id").references(() => personas.id, {
+      onDelete: "set null",
+    }),
+    title: text("title").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("chats_user_updated_idx").on(table.userId, table.updatedAt),
+    index("chats_character_idx").on(table.characterId),
+  ],
+);
+
+export const messages = pgTable(
+  "messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull(),
+    chatId: uuid("chat_id")
+      .notNull()
+      .references(() => chats.id, { onDelete: "cascade" }),
+    role: messageRole("role").notNull(),
+    content: text("content").notNull(),
+    parentId: uuid("parent_id").references((): AnyPgColumn => messages.id, {
+      onDelete: "set null",
+    }),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("messages_chat_created_idx").on(table.chatId, table.createdAt),
+    index("messages_parent_idx").on(table.parentId),
+  ],
+);
+
+export const personas = pgTable(
+  "personas",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull(),
+    // Label shown in the persona picker, so several identities can coexist.
+    name: text("name").notNull(),
+    // The name the character actually uses when it addresses you.
+    displayName: text("display_name").notNull().default(""),
+    persona: text("persona").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("personas_user_idx").on(table.userId)],
+);
+
+export const userSettings = pgTable("user_settings", {
+  userId: uuid("user_id").primaryKey(),
+  defaultPersonaId: uuid("default_persona_id").references(() => personas.id, {
+    onDelete: "set null",
+  }),
+  temperature: real("temperature").notNull().default(0.9),
+  maxTokens: integer("max_tokens").notNull().default(512),
+});
+````
+
+### `drizzle/0002_famous_forge.sql`
+
+````sql
+-- path: drizzle/0002_famous_forge.sql
+CREATE TABLE "personas" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"user_id" uuid NOT NULL,
+	"name" text NOT NULL,
+	"display_name" text DEFAULT '' NOT NULL,
+	"persona" text DEFAULT '' NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+ALTER TABLE "chats" ADD COLUMN "persona_id" uuid;--> statement-breakpoint
+ALTER TABLE "user_settings" ADD COLUMN "default_persona_id" uuid;--> statement-breakpoint
+INSERT INTO "personas" ("user_id", "name", "display_name", "persona")
+SELECT
+	u."id",
+	'Me',
+	COALESCE(NULLIF(BTRIM(us."display_name"), ''), NULLIF(BTRIM(u."display_name"), ''), 'User'),
+	COALESCE(us."user_persona", '')
+FROM "users" u
+LEFT JOIN "user_settings" us ON us."user_id" = u."id"
+WHERE NOT EXISTS (
+	SELECT 1 FROM "personas" p WHERE p."user_id" = u."id"
+);
+--> statement-breakpoint
+UPDATE "user_settings" us
+SET "default_persona_id" = p."id"
+FROM "personas" p
+WHERE p."user_id" = us."user_id"
+	AND us."default_persona_id" IS NULL;
+--> statement-breakpoint
+UPDATE "chats" c
+SET "persona_id" = us."default_persona_id"
+FROM "user_settings" us
+WHERE us."user_id" = c."user_id"
+	AND c."persona_id" IS NULL;
+--> statement-breakpoint
+CREATE INDEX "personas_user_idx" ON "personas" USING btree ("user_id");--> statement-breakpoint
+ALTER TABLE "chats" ADD CONSTRAINT "chats_persona_id_personas_id_fk" FOREIGN KEY ("persona_id") REFERENCES "public"."personas"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "user_settings" ADD CONSTRAINT "user_settings_default_persona_id_personas_id_fk" FOREIGN KEY ("default_persona_id") REFERENCES "public"."personas"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "user_settings" DROP COLUMN "display_name";--> statement-breakpoint
+ALTER TABLE "user_settings" DROP COLUMN "user_persona";
+````
+
+### `components/chat-persona-button.tsx`
+
+````tsx
+// path: components/chat-persona-button.tsx
+"use client";
+
+import { Check, UserRound } from "lucide-react";
+import Link from "next/link";
+import { useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { Modal } from "@/components/ui/modal";
+import { useToast } from "@/components/ui/toast";
+import type { PersonaSummary } from "@/lib/personas";
+import { cn } from "@/lib/utils";
+
+export function ChatPersonaButton({
+  chatId,
+  personas,
+  current,
+  onChange,
+}: {
+  chatId: string;
+  personas: PersonaSummary[];
+  current: PersonaSummary | null;
+  onChange: (persona: PersonaSummary) => void;
+}) {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
+
+  async function choose(persona: PersonaSummary) {
+    if (persona.id === current?.id) {
+      setOpen(false);
+      return;
+    }
+
+    setPending(persona.id);
+
+    try {
+      const response = await fetch(`/api/chats/${chatId}`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ persona_id: persona.id }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { persona?: PersonaSummary; error?: string }
+        | null;
+
+      if (!response.ok || !data?.persona) {
+        throw new Error(data?.error ?? "Could not switch the persona.");
+      }
+
+      onChange(data.persona);
+      toast.success(`This chat now uses ${data.persona.name}.`);
+      setOpen(false);
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not switch the persona.",
+      );
+    } finally {
+      setPending(null);
+    }
+  }
+
+  return (
+    <>
+      <Button
+        type="button"
+        variant="quiet"
+        onClick={() => setOpen(true)}
+        aria-label={
+          current
+            ? `You are ${current.display_name}. Change persona`
+            : "Choose your persona"
+        }
+        aria-haspopup="dialog"
+        className="min-h-11 rounded-full px-2.5 md:px-3"
+      >
+        <UserRound className="size-5" aria-hidden="true" />
+        <span className="hidden max-w-28 truncate md:inline">
+          {current?.name ?? "Persona"}
+        </span>
+      </Button>
+
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title="Who are you in this scene?"
+        description="The character will use this persona's name and history for this chat."
+      >
+        {personas.length === 0 ? (
+          <div>
+            <p className="text-sm leading-6 text-muted">
+              You have no personas yet. Create one in settings, then come back
+              here to pick it.
+            </p>
+            <Link
+              href="/settings"
+              className="mt-4 inline-flex min-h-11 items-center rounded-xl border border-neutral-700 px-4 text-sm font-semibold text-neutral-100 transition-colors hover:bg-neutral-800"
+            >
+              Open settings
+            </Link>
+          </div>
+        ) : (
+          <ul className="space-y-1">
+            {personas.map((persona) => {
+              const selected = persona.id === current?.id;
+
+              return (
+                <li key={persona.id}>
+                  <button
+                    type="button"
+                    onClick={() => choose(persona)}
+                    disabled={pending !== null}
+                    className={cn(
+                      "flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left transition-colors hover:bg-neutral-800 disabled:opacity-60",
+                      selected && "bg-neutral-800",
+                    )}
+                    aria-pressed={selected}
+                  >
+                    <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border border-neutral-600">
+                      {selected ? (
+                        <Check className="size-3.5" aria-hidden="true" />
+                      ) : null}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium text-neutral-100">
+                        {persona.name}
+                      </span>
+                      <span className="block text-xs text-neutral-400">
+                        Called {persona.display_name}
+                        {persona.persona ? " · has a description" : ""}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        <p className="mt-4 text-xs leading-5 text-neutral-400">
+          Edit personas in{" "}
+          <Link href="/settings" className="underline underline-offset-2">
+            Settings
+          </Link>
+          .
+        </p>
+      </Modal>
+    </>
+  );
+}
+````
+
+### `components/persona-manager.tsx`
+
+````tsx
+// path: components/persona-manager.tsx
+"use client";
+
+import { Pencil, Plus, Star, Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useState, type FormEvent } from "react";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Modal } from "@/components/ui/modal";
+import { Tag } from "@/components/ui/tag";
+import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/components/ui/toast";
+import { toFieldErrors } from "@/lib/character-schema";
+import {
+  personaInputSchema,
+  USER_PERSONA_MAX_CHARS,
+} from "@/lib/persona-schema";
+import type { PersonaDto } from "@/lib/personas";
+import { estimateTokens } from "@/lib/roleplay";
+
+type EditorState =
+  | { mode: "create" }
+  | { mode: "edit"; persona: PersonaDto }
+  | null;
+
+export function PersonaManager({
+  initialPersonas,
+}: {
+  initialPersonas: PersonaDto[];
+}) {
+  const router = useRouter();
+  const toast = useToast();
+  const [personas, setPersonas] = useState(initialPersonas);
+  const [editor, setEditor] = useState<EditorState>(null);
+
+  async function makeDefault(persona: PersonaDto) {
+    try {
+      const response = await fetch(`/api/personas/${persona.id}/default`, {
+        method: "POST",
+      });
+
+      if (!response.ok) {
+        throw new Error("Could not change the default persona.");
+      }
+
+      setPersonas((current) =>
+        current.map((item) => ({
+          ...item,
+          is_default: item.id === persona.id,
+        })),
+      );
+      toast.success(`${persona.name} is now the default persona.`);
+      router.refresh();
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not change the default persona.",
+      );
+    }
+  }
+
+  async function remove(persona: PersonaDto) {
+    const confirmed = window.confirm(
+      `Delete "${persona.name}"? Chats using it fall back to your default persona.`,
+    );
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      const response = await fetch(`/api/personas/${persona.id}`, {
+        method: "DELETE",
+      });
+
+      if (!response.ok) {
+        throw new Error("Could not delete the persona.");
+      }
+
+      setPersonas((current) => {
+        const remaining = current.filter((item) => item.id !== persona.id);
+        if (!persona.is_default || remaining.length === 0) {
+          return remaining;
+        }
+        // The server promotes the oldest remaining persona.
+        return remaining.map((item, index) => ({
+          ...item,
+          is_default: index === 0,
+        }));
+      });
+      toast.success(`${persona.name} deleted.`);
+      router.refresh();
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not delete the persona.",
+      );
+    }
+  }
+
+  return (
+    <div className="mt-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm leading-6 text-muted">
+          Each persona is a different &quot;you&quot;. Pick one per chat.
+        </p>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => setEditor({ mode: "create" })}
+        >
+          <Plus className="size-4" aria-hidden="true" />
+          New persona
+        </Button>
+      </div>
+
+      {personas.length === 0 ? (
+        <p className="mt-5 rounded-xl border border-dashed border-border p-5 text-sm leading-6 text-muted">
+          No personas yet. A chat falls back to a neutral &quot;User&quot; until
+          you create one.
+        </p>
+      ) : (
+        <ul className="mt-5 divide-y divide-border rounded-xl border border-border">
+          {personas.map((persona) => (
+            <li
+              key={persona.id}
+              className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between"
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-fg">{persona.name}</span>
+                  {persona.is_default ? (
+                    <Tag>Default</Tag>
+                  ) : null}
+                </div>
+                <p className="mt-1 text-sm text-muted">
+                  The character calls you{" "}
+                  <span className="text-fg">{persona.display_name}</span>.
+                </p>
+                <p className="mt-1 line-clamp-2 whitespace-pre-wrap break-words text-sm leading-6 text-muted">
+                  {persona.persona || "No description yet."}
+                </p>
+              </div>
+
+              <div className="flex shrink-0 flex-wrap items-center gap-1">
+                {persona.is_default ? null : (
+                  <Button
+                    type="button"
+                    variant="quiet"
+                    onClick={() => makeDefault(persona)}
+                    aria-label={`Make ${persona.name} the default persona`}
+                  >
+                    <Star className="size-4" aria-hidden="true" />
+                    Default
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="quiet"
+                  onClick={() => setEditor({ mode: "edit", persona })}
+                  aria-label={`Edit ${persona.name}`}
+                >
+                  <Pencil className="size-4" aria-hidden="true" />
+                  Edit
+                </Button>
+                <Button
+                  type="button"
+                  variant="quiet"
+                  onClick={() => remove(persona)}
+                  aria-label={`Delete ${persona.name}`}
+                >
+                  <Trash2 className="size-4" aria-hidden="true" />
+                  Delete
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <PersonaEditor
+        key={
+          editor?.mode === "edit"
+            ? editor.persona.id
+            : editor
+              ? "new"
+              : "closed"
+        }
+        editor={editor}
+        onClose={() => setEditor(null)}
+        onSaved={(persona) => {
+          setPersonas((current) => {
+            if (editor?.mode === "edit") {
+              return current.map((item) =>
+                item.id === persona.id ? persona : item,
+              );
+            }
+            if (persona.is_default) {
+              return [
+                ...current.map((item) => ({ ...item, is_default: false })),
+                persona,
+              ];
+            }
+            return [...current, persona];
+          });
+          setEditor(null);
+          router.refresh();
+        }}
+      />
+    </div>
+  );
+}
+
+function PersonaEditor({
+  editor,
+  onClose,
+  onSaved,
+}: {
+  editor: EditorState;
+  onClose: () => void;
+  onSaved: (persona: PersonaDto) => void;
+}) {
+  const toast = useToast();
+  const initial = editor?.mode === "edit" ? editor.persona : null;
+  const [name, setName] = useState(initial?.name ?? "");
+  const [displayName, setDisplayName] = useState(initial?.display_name ?? "");
+  const [persona, setPersona] = useState(initial?.persona ?? "");
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [pending, setPending] = useState(false);
+
+  const personaTokens = estimateTokens(persona);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setFieldErrors({});
+
+    const parsed = personaInputSchema.safeParse({ name, displayName, persona });
+    if (!parsed.success) {
+      const fields = toFieldErrors(parsed.error);
+      setFieldErrors(fields);
+      toast.error(Object.values(fields)[0] ?? "Check the highlighted fields.");
+      return;
+    }
+
+    setPending(true);
+
+    try {
+      const url = initial ? `/api/personas/${initial.id}` : "/api/personas";
+      const response = await fetch(url, {
+        method: initial ? "PUT" : "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(parsed.data),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { persona?: PersonaDto; error?: string; fields?: Record<string, string> }
+        | null;
+
+      if (!response.ok || !data?.persona) {
+        if (data?.fields) setFieldErrors(data.fields);
+        toast.error(data?.error ?? "Could not save the persona.");
+        return;
+      }
+
+      toast.success(initial ? "Persona saved." : "Persona created.");
+      onSaved(data.persona);
+    } catch {
+      toast.error("The server did not answer. Try again.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Modal
+      open={editor !== null}
+      onClose={onClose}
+      title={initial ? "Edit persona" : "New persona"}
+      description="A label for the picker, the name the character uses, and the facts it should remember about you."
+    >
+      <form onSubmit={handleSubmit} noValidate className="space-y-4">
+        <div>
+          <label htmlFor="persona-name" className="text-sm font-medium">
+            Label
+          </label>
+          <Input
+            id="persona-name"
+            className="mt-2"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            maxLength={40}
+            placeholder="Mara"
+            aria-invalid={fieldErrors.name ? true : undefined}
+          />
+          {fieldErrors.name ? (
+            <p role="alert" className="mt-1 text-xs text-muted">
+              {fieldErrors.name}
+            </p>
+          ) : null}
+        </div>
+
+        <div>
+          <label htmlFor="persona-display-name" className="text-sm font-medium">
+            Name the character calls you
+          </label>
+          <Input
+            id="persona-display-name"
+            className="mt-2"
+            value={displayName}
+            onChange={(event) => setDisplayName(event.target.value)}
+            maxLength={40}
+            placeholder="Ada"
+            aria-invalid={fieldErrors.displayName ? true : undefined}
+          />
+          {fieldErrors.displayName ? (
+            <p role="alert" className="mt-1 text-xs text-muted">
+              {fieldErrors.displayName}
+            </p>
+          ) : null}
+        </div>
+
+        <div>
+          <div className="flex items-baseline justify-between gap-3">
+            <label htmlFor="persona-text" className="text-sm font-medium">
+              About you
+            </label>
+            <span className="text-xs text-muted">
+              {persona.length}/{USER_PERSONA_MAX_CHARS}
+            </span>
+          </div>
+          <Textarea
+            id="persona-text"
+            className="mt-2"
+            value={persona}
+            onChange={(event) => setPersona(event.target.value)}
+            maxLength={USER_PERSONA_MAX_CHARS}
+            placeholder="A cartographer in her thirties who distrusts maps. You met Mara at the harbour two winters ago."
+            aria-invalid={fieldErrors.persona ? true : undefined}
+          />
+          {fieldErrors.persona ? (
+            <p role="alert" className="mt-1 text-xs text-muted">
+              {fieldErrors.persona}
+            </p>
+          ) : (
+            <p className="mt-1 text-xs text-muted">
+              About {personaTokens} tokens. Read once per chat, then cached.
+            </p>
+          )}
+        </div>
+
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={pending}>
+            {pending ? "Saving..." : "Save persona"}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+````
+
+### `lib/persona-schema.ts`
+
+````ts
+// path: lib/persona-schema.ts
+import { z } from "zod";
+
+// The persona is pasted into the system prompt, which is prefilled once per
+// chat and cached afterwards. Keeping it short bounds the cold-start cost and
+// leaves room in CONTEXT_BUDGET for the actual conversation.
+export const USER_PERSONA_MAX_CHARS = 600;
+
+export const PERSONA_NAME_MAX_CHARS = 40;
+
+export const personaInputSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "Give this persona a label.")
+    .max(
+      PERSONA_NAME_MAX_CHARS,
+      `Keep the label to ${PERSONA_NAME_MAX_CHARS} characters or fewer.`,
+    ),
+  displayName: z
+    .string()
+    .trim()
+    .min(1, "Add the name the character should call you.")
+    .max(40, "Keep the name to 40 characters or fewer."),
+  persona: z
+    .string()
+    .trim()
+    .max(
+      USER_PERSONA_MAX_CHARS,
+      `Keep the persona to ${USER_PERSONA_MAX_CHARS} characters so it does not crowd out the chat history.`,
+    ),
+});
+
+export type PersonaInput = z.infer<typeof personaInputSchema>;
+````
+
+### `lib/persona-schema.test.ts`
+
+````ts
+// path: lib/persona-schema.test.ts
+import { describe, expect, it } from "vitest";
+
+import { USER_PERSONA_MAX_CHARS, personaInputSchema } from "./persona-schema";
+
+describe("personaInputSchema", () => {
+  it("trims the label, name, and persona", () => {
+    const parsed = personaInputSchema.parse({
+      name: "  Mara  ",
+      displayName: "  Ada  ",
+      persona: "  A cartographer.  ",
+    });
+
+    expect(parsed).toEqual({
+      name: "Mara",
+      displayName: "Ada",
+      persona: "A cartographer.",
+    });
+  });
+
+  it("requires a label and a name", () => {
+    expect(
+      personaInputSchema.safeParse({ name: "  ", displayName: "Ada", persona: "" })
+        .success,
+    ).toBe(false);
+    expect(
+      personaInputSchema.safeParse({ name: "Mara", displayName: " ", persona: "" })
+        .success,
+    ).toBe(false);
+  });
+
+  it("allows an empty persona", () => {
+    const result = personaInputSchema.safeParse({
+      name: "Mara",
+      displayName: "Ada",
+      persona: "",
+    });
+
+    expect(result.success).toBe(true);
+  });
+
+  it("rejects a persona longer than the cap", () => {
+    const result = personaInputSchema.safeParse({
+      name: "Mara",
+      displayName: "Ada",
+      persona: "x".repeat(USER_PERSONA_MAX_CHARS + 1),
+    });
+
+    expect(result.success).toBe(false);
+  });
+});
+````
+
+### `lib/personas.ts`
+
+````ts
+// path: lib/personas.ts
+export type PersonaSummary = {
+  id: string;
+  name: string;
+  display_name: string;
+  persona: string;
+};
+
+export type PersonaDto = PersonaSummary & {
+  is_default: boolean;
+  created_at: string;
+  updated_at: string;
+};
+````
+
+### `lib/personas-data.ts`
+
+````ts
+// path: lib/personas-data.ts
+import "server-only";
+
+import { and, asc, eq } from "drizzle-orm";
+
+import { db } from "@/lib/db";
+import { personas, userSettings } from "@/lib/db/schema";
+import type { PersonaDto, PersonaSummary } from "@/lib/personas";
+import type { PersonaInput } from "@/lib/persona-schema";
+
+function toSummary(row: typeof personas.$inferSelect): PersonaSummary {
+  return {
+    id: row.id,
+    name: row.name,
+    display_name: row.displayName,
+    persona: row.persona,
+  };
+}
+
+function toDto(
+  row: typeof personas.$inferSelect,
+  defaultPersonaId: string | null,
+): PersonaDto {
+  return {
+    ...toSummary(row),
+    is_default: row.id === defaultPersonaId,
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
+async function getDefaultPersonaId(userId: string): Promise<string | null> {
+  const [settings] = await db
+    .select({ defaultPersonaId: userSettings.defaultPersonaId })
+    .from(userSettings)
+    .where(eq(userSettings.userId, userId))
+    .limit(1);
+
+  return settings?.defaultPersonaId ?? null;
+}
+
+export async function listPersonas(userId: string): Promise<PersonaDto[]> {
+  const [rows, defaultPersonaId] = await Promise.all([
+    db
+      .select()
+      .from(personas)
+      .where(eq(personas.userId, userId))
+      .orderBy(asc(personas.createdAt), asc(personas.id)),
+    getDefaultPersonaId(userId),
+  ]);
+
+  return rows.map((row) => toDto(row, defaultPersonaId));
+}
+
+export async function getPersonaForUser(
+  userId: string,
+  personaId: string,
+): Promise<PersonaSummary | null> {
+  const [row] = await db
+    .select()
+    .from(personas)
+    .where(and(eq(personas.id, personaId), eq(personas.userId, userId)))
+    .limit(1);
+
+  return row ? toSummary(row) : null;
+}
+
+/**
+ * The persona a chat falls back to when it has none assigned. The first
+ * persona ever created is the natural default if user_settings has not
+ * recorded one yet.
+ */
+export async function getDefaultPersona(
+  userId: string,
+): Promise<PersonaSummary | null> {
+  const defaultPersonaId = await getDefaultPersonaId(userId);
+
+  if (defaultPersonaId) {
+    const persona = await getPersonaForUser(userId, defaultPersonaId);
+    if (persona) {
+      return persona;
+    }
+  }
+
+  const [row] = await db
+    .select()
+    .from(personas)
+    .where(eq(personas.userId, userId))
+    .orderBy(asc(personas.createdAt), asc(personas.id))
+    .limit(1);
+
+  return row ? toSummary(row) : null;
+}
+
+export async function createPersona(
+  userId: string,
+  input: PersonaInput,
+): Promise<PersonaDto> {
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(personas)
+      .values({
+        userId,
+        name: input.name,
+        displayName: input.displayName,
+        persona: input.persona,
+      })
+      .returning();
+
+    const [settings] = await tx
+      .select({ defaultPersonaId: userSettings.defaultPersonaId })
+      .from(userSettings)
+      .where(eq(userSettings.userId, userId))
+      .limit(1);
+
+    // Make the first persona the default so a chat always has an identity.
+    const defaultPersonaId = settings?.defaultPersonaId ?? row.id;
+    if (!settings?.defaultPersonaId) {
+      await tx
+        .insert(userSettings)
+        .values({ userId, defaultPersonaId: row.id })
+        .onConflictDoUpdate({
+          target: userSettings.userId,
+          set: { defaultPersonaId: row.id },
+        });
+    }
+
+    return toDto(row, defaultPersonaId);
+  });
+}
+
+export async function updatePersona(
+  userId: string,
+  personaId: string,
+  input: PersonaInput,
+): Promise<PersonaDto | null> {
+  const [row] = await db
+    .update(personas)
+    .set({
+      name: input.name,
+      displayName: input.displayName,
+      persona: input.persona,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(personas.id, personaId), eq(personas.userId, userId)))
+    .returning();
+
+  if (!row) {
+    return null;
+  }
+
+  return toDto(row, await getDefaultPersonaId(userId));
+}
+
+export async function deletePersona(
+  userId: string,
+  personaId: string,
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    // Read the default before deleting: user_settings.default_persona_id has
+    // ON DELETE SET NULL, so the row is already null by the time the delete
+    // returns.
+    const [settings] = await tx
+      .select({ defaultPersonaId: userSettings.defaultPersonaId })
+      .from(userSettings)
+      .where(eq(userSettings.userId, userId))
+      .limit(1);
+
+    const wasDefault = settings?.defaultPersonaId === personaId;
+
+    const [deleted] = await tx
+      .delete(personas)
+      .where(and(eq(personas.id, personaId), eq(personas.userId, userId)))
+      .returning({ id: personas.id });
+
+    if (!deleted) {
+      return false;
+    }
+
+    if (!wasDefault) {
+      return true;
+    }
+
+    // The deleted persona was the default. Promote the oldest remaining one,
+    // or clear the default when this was the last persona.
+    const [next] = await tx
+      .select({ id: personas.id })
+      .from(personas)
+      .where(eq(personas.userId, userId))
+      .orderBy(asc(personas.createdAt), asc(personas.id))
+      .limit(1);
+
+    await tx
+      .update(userSettings)
+      .set({ defaultPersonaId: next?.id ?? null })
+      .where(eq(userSettings.userId, userId));
+
+    return true;
+  });
+}
+
+export async function setDefaultPersona(
+  userId: string,
+  personaId: string,
+): Promise<boolean> {
+  const persona = await getPersonaForUser(userId, personaId);
+  if (!persona) {
+    return false;
+  }
+
+  await db
+    .insert(userSettings)
+    .values({ userId, defaultPersonaId: personaId })
+    .onConflictDoUpdate({
+      target: userSettings.userId,
+      set: { defaultPersonaId: personaId },
+    });
+
+  return true;
+}
+````
+
+### `app/api/personas/route.ts`
+
+````ts
+// path: app/api/personas/route.ts
+import { NextResponse } from "next/server";
+
+import { getCurrentUserId } from "@/lib/auth";
+import { toFieldErrors } from "@/lib/character-schema";
+import { personaInputSchema } from "@/lib/persona-schema";
+import { createPersona, listPersonas } from "@/lib/personas-data";
+
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  try {
+    const userId = await getCurrentUserId();
+    const personas = await listPersonas(userId);
+
+    return NextResponse.json({ personas });
+  } catch (error) {
+    console.error("GET /api/personas failed", error);
+    return NextResponse.json(
+      { error: "Could not load your personas." },
+      { status: 500 },
+    );
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const userId = await getCurrentUserId();
+
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Send the persona as JSON." },
+        { status: 400 },
+      );
+    }
+
+    const parsed = personaInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error: "Check the highlighted fields.",
+          fields: toFieldErrors(parsed.error),
+        },
+        { status: 400 },
+      );
+    }
+
+    const persona = await createPersona(userId, parsed.data);
+
+    return NextResponse.json({ persona }, { status: 201 });
+  } catch (error) {
+    console.error("POST /api/personas failed", error);
+    return NextResponse.json(
+      { error: "Could not create the persona." },
+      { status: 500 },
+    );
+  }
+}
+````
+
+### `app/api/personas/[id]/route.ts`
+
+````ts
+// path: app/api/personas/[id]/route.ts
+import { NextResponse } from "next/server";
+
+import { getCurrentUserId } from "@/lib/auth";
+import { isUuid, toFieldErrors } from "@/lib/character-schema";
+import { personaInputSchema } from "@/lib/persona-schema";
+import { deletePersona, updatePersona } from "@/lib/personas-data";
+
+export const dynamic = "force-dynamic";
+
+type RouteContext = {
+  params: Promise<{ id: string }>;
+};
+
+function notFound() {
+  return NextResponse.json({ error: "Persona not found." }, { status: 404 });
+}
+
+export async function PUT(request: Request, context: RouteContext) {
+  try {
+    const userId = await getCurrentUserId();
+    const { id } = await context.params;
+
+    if (!isUuid(id)) {
+      return notFound();
+    }
+
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Send the persona as JSON." },
+        { status: 400 },
+      );
+    }
+
+    const parsed = personaInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error: "Check the highlighted fields.",
+          fields: toFieldErrors(parsed.error),
+        },
+        { status: 400 },
+      );
+    }
+
+    const persona = await updatePersona(userId, id, parsed.data);
+    if (!persona) {
+      return notFound();
+    }
+
+    return NextResponse.json({ persona });
+  } catch (error) {
+    console.error("PUT /api/personas/[id] failed", error);
+    return NextResponse.json(
+      { error: "Could not save the persona." },
+      { status: 500 },
+    );
+  }
+}
+
+export async function DELETE(_request: Request, context: RouteContext) {
+  try {
+    const userId = await getCurrentUserId();
+    const { id } = await context.params;
+
+    if (!isUuid(id)) {
+      return notFound();
+    }
+
+    const deleted = await deletePersona(userId, id);
+    if (!deleted) {
+      return notFound();
+    }
+
+    return NextResponse.json({ deleted: true });
+  } catch (error) {
+    console.error("DELETE /api/personas/[id] failed", error);
+    return NextResponse.json(
+      { error: "Could not delete the persona." },
+      { status: 500 },
+    );
+  }
+}
+````
+
+### `app/api/personas/[id]/default/route.ts`
+
+````ts
+// path: app/api/personas/[id]/default/route.ts
+import { NextResponse } from "next/server";
+
+import { getCurrentUserId } from "@/lib/auth";
+import { isUuid } from "@/lib/character-schema";
+import { setDefaultPersona } from "@/lib/personas-data";
+
+export const dynamic = "force-dynamic";
+
+type RouteContext = {
+  params: Promise<{ id: string }>;
+};
+
+export async function POST(_request: Request, context: RouteContext) {
+  try {
+    const userId = await getCurrentUserId();
+    const { id } = await context.params;
+
+    if (!isUuid(id)) {
+      return NextResponse.json(
+        { error: "Persona not found." },
+        { status: 404 },
+      );
+    }
+
+    const updated = await setDefaultPersona(userId, id);
+    if (!updated) {
+      return NextResponse.json(
+        { error: "Persona not found." },
+        { status: 404 },
+      );
+    }
+
+    return NextResponse.json({ default_persona_id: id });
+  } catch (error) {
+    console.error("POST /api/personas/[id]/default failed", error);
+    return NextResponse.json(
+      { error: "Could not change the default persona." },
+      { status: 500 },
+    );
+  }
+}
 ````

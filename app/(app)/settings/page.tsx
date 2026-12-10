@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 
 import { LogoutButton } from "@/components/logout-button";
+import { PersonaManager } from "@/components/persona-manager";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { UserPersonaForm } from "@/components/user-persona-form";
 import { getCurrentUserId } from "@/lib/auth";
-import { getUserProfile } from "@/lib/user-profile";
+import { listPersonas } from "@/lib/personas-data";
 
 export const metadata: Metadata = {
   title: "Settings",
@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
   const userId = await getCurrentUserId();
-  const profile = await getUserProfile(userId);
+  const personas = await listPersonas(userId);
 
   return (
     <div className="max-w-2xl">
@@ -52,15 +52,13 @@ export default async function SettingsPage() {
             You, in the story
           </h2>
           <p className="mt-1 text-sm leading-6 text-muted">
-            The character reads this before every reply, so it can treat you as
-            a person with a history rather than a stranger. It is part of the
-            prompt that is cached after the first message in a chat, so later
-            replies are not slower.
+            Build a persona for each role you play. A character reads the one
+            picked in its chat before every reply, so it treats you as a person
+            with a history rather than a stranger. It is part of the prompt that
+            is cached after the first message in a chat, so later replies are
+            not slower.
           </p>
-          <UserPersonaForm
-            initialDisplayName={profile.displayName}
-            initialPersona={profile.persona}
-          />
+          <PersonaManager initialPersonas={personas} />
         </section>
 
         <section
@@ -88,7 +86,8 @@ export default async function SettingsPage() {
           </h2>
           <p className="mt-1 text-sm leading-6 text-muted">
             Temperature stays at 0.9 and reply length is capped at 70 tokens.
-            A missing persona falls back to a neutral &quot;User&quot;.
+            A chat without a persona falls back to the default one, then to a
+            neutral &quot;User&quot;.
           </p>
         </section>
       </div>

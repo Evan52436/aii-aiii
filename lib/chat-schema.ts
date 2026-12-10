@@ -13,3 +13,7 @@ export const chatMessageInputSchema = z.object({
 });
 
 export type ChatMessageInput = z.infer<typeof chatMessageInputSchema>;
+
+export const chatPersonaInputSchema = z.object({
+  persona_id: z.string().uuid("Choose a valid persona."),
+});

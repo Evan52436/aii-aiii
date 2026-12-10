@@ -10,11 +10,13 @@ import {
   type KeyboardEvent,
 } from "react";
 
+import { ChatPersonaButton } from "@/components/chat-persona-button";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import type { ChatCharacterFullDto, ChatMessageDto } from "@/lib/chats";
+import type { PersonaSummary } from "@/lib/personas";
 import { parseRichText } from "@/lib/rich-text";
 import { cn } from "@/lib/utils";
 
@@ -47,13 +49,18 @@ export function ChatView({
   chatId,
   character,
   initialMessages,
+  initialPersona,
+  personas,
 }: {
   chatId: string;
   character: ChatCharacterFullDto;
   initialMessages: ChatMessageDto[];
+  initialPersona: PersonaSummary | null;
+  personas: PersonaSummary[];
 }) {
   const toast = useToast();
   const [messages, setMessages] = useState(initialMessages);
+  const [persona, setPersona] = useState(initialPersona);
   const [input, setInput] = useState("");
   const [pending, setPending] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -186,7 +193,7 @@ export function ChatView({
         height: "var(--chat-height, 100dvh)",
       }}
     >
-      <header className="grid h-16 shrink-0 grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 border-b border-neutral-800 px-2 md:h-[72px] md:px-4">
+      <header className="grid h-16 shrink-0 grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-2 border-b border-neutral-800 px-2 md:h-[72px] md:px-4">
         <Link
           href="/chats"
           aria-label="Back to chats"
@@ -210,7 +217,12 @@ export function ChatView({
           </span>
         </Link>
 
-        <span aria-hidden="true" />
+        <ChatPersonaButton
+          chatId={chatId}
+          personas={personas}
+          current={persona}
+          onChange={setPersona}
+        />
       </header>
 
       <div

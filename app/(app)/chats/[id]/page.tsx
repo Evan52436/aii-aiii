@@ -5,6 +5,7 @@ import { ChatView } from "@/components/chat-view";
 import { getCurrentUserId } from "@/lib/auth";
 import { isUuid } from "@/lib/character-schema";
 import { getChatForUser } from "@/lib/chats-data";
+import { listPersonas } from "@/lib/personas-data";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,10 @@ export default async function ChatPage({
   }
 
   const userId = await getCurrentUserId();
-  const chat = await getChatForUser(id, userId);
+  const [chat, personas] = await Promise.all([
+    getChatForUser(id, userId),
+    listPersonas(userId),
+  ]);
 
   if (!chat) {
     notFound();
@@ -34,6 +38,8 @@ export default async function ChatPage({
       chatId={chat.id}
       character={chat.character}
       initialMessages={chat.messages}
+      initialPersona={chat.persona}
+      personas={personas}
     />
   );
 }

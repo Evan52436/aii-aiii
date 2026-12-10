@@ -26,9 +26,13 @@ rate limiting arrive later.
   and tag filtering
 - Live persona token estimate (`chars / 4`), greeting length warning, and field
   hints/placeholders
-- `/settings` for your display name and persona: what the character knows about
-  you, who you are, and how you met. It joins the cached system prompt, so it
-  costs nothing on later replies
+- `/settings` for multiple personas: each one has a picker label, the name the
+  character calls you, and what it knows about you, who you are, and how you
+  met. The persona joins the cached system prompt, so it costs nothing on later
+  replies
+- Per-chat persona picker on `/chats/[id]`: the character in that scene reads the
+  selected persona, so the same character can know you under different names
+  and histories. A chat without one falls back to the default persona
 - `/chats` conversation list with the latest reply and updated date
 - `/chats/[id]` fullscreen chat screen with saved history, greeting, optimistic
   send, a typing indicator while the model answers, and *italic* rendering for
@@ -39,7 +43,7 @@ rate limiting arrive later.
 - Toast notifications, skeleton loaders, and empty states with calls to action
 - Password gate with a signed, httpOnly session cookie verified in middleware
 - Postgres schema and migrations for `users`, `characters`, `chats`,
-  `messages`, and `user_settings`
+  `messages`, `personas`, and `user_settings`
 - Roleplay and prompt helpers with Vitest coverage for trimming, reply cleanup,
   prompt assembly, and history fitting
 
@@ -537,10 +541,16 @@ persona.
   currently selected swipe. Both are in place for regenerate support.
 - `messages` also carries `user_id`. The column list in the original brief does
   not show it, but the "user_id on all tables" rule wins.
-- Chat prompt assembly reads `user_settings` for the display name, user persona,
-  and temperature. The `/settings` page edits the name and persona through
-  `PUT /api/settings`. A missing row falls back to `"User"`, an empty persona,
-  and `0.9`.
+- `personas` holds every identity you roleplay as. `chats.persona_id` picks one
+  for a scene; `user_settings.default_persona_id` is used when a chat has none
+  (or after the selected persona is deleted). Both foreign keys are
+  `ON DELETE SET NULL`.
+- Chat prompt assembly reads the chat's persona for the display name and
+  description, then `user_settings` for temperature. A missing persona falls
+  back to the default, then to `"User"` with an empty description.
+- Migration `0002` backfills one persona per user from the old
+  `user_settings.display_name` / `user_persona` columns, assigns it to every
+  existing chat, and then drops those two columns.
 - Per-chat generation settings are not stored yet. `user_settings` holds the
   user defaults; the per-chat drawer arrives in milestone 4.
 - The migrations use `gen_random_uuid()`, available on Postgres 13 and newer,
@@ -572,18 +582,20 @@ app/
     characters/         My Characters, detail, edit
     create/             character form
     chats/              conversation list and chat screen
-    settings/           appearance, your persona, and account
+    settings/           appearance, persona manager, and account
   api/
     auth/               login and logout
     characters/         character CRUD
-    chats/              chat list, chat detail, send message
-    settings/           your display name and persona
+    chats/              chat list, chat detail, send message, switch persona
+    personas/           persona CRUD and default selection
   login/                password gate
   globals.css           theme tokens and base styles
 components/
   app-chrome.tsx        app shell, fullscreen chat mode, mobile chrome
   character-*.tsx       card, browser, form, actions
   chat-view.tsx         fullscreen chat history, composer, typing indicator
+  chat-persona-button.tsx  per-chat persona picker
+  persona-manager.tsx   persona list, editor, default selection
   start-chat-button.tsx creates a chat from a character page
   ui/                   Button, Input, Textarea, Card, Modal, Toast, Skeleton,
                         Tag, Avatar
@@ -595,13 +607,16 @@ lib/
   character-schema.ts   shared Zod validation
   characters.ts         DTO mapping and pure helpers
   characters-data.ts    server-only character queries
-  chat-schema.ts        shared chat message validation
+  chat-schema.ts        shared chat message and persona-selection validation
   chat-prompt.ts        system prompt and history budget assembly
   chats.ts              chat DTO types
   chats-data.ts         server-only chat and message queries
   llm.ts                server-only OpenAI-compatible chat call
   rich-text.ts          roleplay *italic* and **bold** tokenizer
-  user-profile.ts       display name, persona, and generation defaults
+  persona-schema.ts     shared persona validation
+  personas.ts           persona DTO types
+  personas-data.ts      server-only persona queries and default handling
+  user-profile.ts       account name and generation defaults
   roleplay.ts           prompt rules, stop sequences, token estimate, trimmer
   db/schema.ts          Drizzle schema
   db/index.ts           Postgres client
@@ -654,6 +669,16 @@ middleware.ts           redirects unauthenticated requests
 19. Toggle the theme. The neutral palette inverts and the choice persists.
 20. Run `bun run test`, `bun run typecheck`, and `bun run build`.
 21. Run `grep -ri "gradient" app components` and confirm it returns nothing.
+22. In `/settings`, create two personas with different names and descriptions.
+    The first is marked Default; edit a persona and confirm the list updates.
+23. Press Default on the second persona. Open a new chat and confirm it starts
+    with the second persona.
+24. In an existing chat, open the persona button in the header, pick the other
+    persona, and send a message. The reply uses the new name.
+25. Delete the default persona. The oldest remaining persona becomes the
+    default, and chats that used the deleted one fall back to it.
+26. Delete every persona. Sending a message still works and addresses you as
+    &quot;User&quot; with no persona description.
 
 ## Not in this milestone
 
