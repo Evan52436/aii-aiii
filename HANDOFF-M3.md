@@ -4371,35 +4371,41 @@ if ! command -v docker >/dev/null; then
   die "docker is not installed; cannot manage the cloudflared container"
 fi
 
-state="$(tunnel_state)"
-if [[ "$state" != "running" ]]; then
-  say tunnel "container is $state; starting"
-  if [[ -f "$COMPOSE" ]]; then
-    docker compose -f "$COMPOSE" up -d >/dev/null
-  else
-    docker start "$CONTAINER" >/dev/null
-  fi
-  sleep 3
-fi
-
 # A down connector answers 530 (Cloudflare error 1033). A 502 is healthy here:
 # the connector is registered, only the origin on :5001 is not up yet.
 tunnel_code() {
   curl -s -o /dev/null -m 10 -w '%{http_code}' "$PUBLIC_URL/" 2>/dev/null || echo 000
 }
 
-code="$(tunnel_code)"
-if [[ "$code" == "530" || "$code" == "000" ]]; then
-  say tunnel "not reachable (HTTP $code); restarting connector"
-  docker restart "$CONTAINER" >/dev/null
-  sleep 5
-  code="$(tunnel_code)"
-fi
-
-if [[ "$code" == "530" || "$code" == "000" ]]; then
-  say tunnel "still unreachable (HTTP $code); check: docker logs $CONTAINER"
+if ! docker info >/dev/null 2>&1; then
+  # Docker is disabled at boot on this machine. Blocking the model start on it
+  # would leave nothing running; the local stack should still come up.
+  say tunnel "docker daemon is down; run: sudo systemctl enable --now docker"
 else
-  say tunnel "up ($CONTAINER, HTTP $code)"
+  state="$(tunnel_state)"
+  if [[ "$state" != "running" ]]; then
+    say tunnel "container is $state; starting"
+    if [[ -f "$COMPOSE" ]]; then
+      docker compose -f "$COMPOSE" up -d >/dev/null
+    else
+      docker start "$CONTAINER" >/dev/null
+    fi
+    sleep 3
+  fi
+
+  code="$(tunnel_code)"
+  if [[ "$code" == "530" || "$code" == "000" ]]; then
+    say tunnel "not reachable (HTTP $code); restarting connector"
+    docker restart "$CONTAINER" >/dev/null
+    sleep 5
+    code="$(tunnel_code)"
+  fi
+
+  if [[ "$code" == "530" || "$code" == "000" ]]; then
+    say tunnel "still unreachable (HTTP $code); check: docker logs $CONTAINER"
+  else
+    say tunnel "up ($CONTAINER, HTTP $code)"
+  fi
 fi
 
 # --- 2. CPU performance ----------------------------------------------------
