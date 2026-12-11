@@ -538,7 +538,7 @@ export function ChatView({
                   {pinnedIds.has(message.id) ? (
                     <p
                       className={cn(
-                        "mt-1 flex items-center gap-1 text-[11px] text-neutral-500",
+                        "mt-1 flex items-center gap-1 text-[11px] text-neutral-400",
                         isUser ? "justify-end" : "justify-start",
                       )}
                     >
