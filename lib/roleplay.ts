@@ -41,6 +41,13 @@ Answer the moment:
 Stay in the scene:
 - Continue the current moment and topic. Do not change location, skip time, or wrap up unless ${userName} does.
 
+Pace it:
+- This is a slow, ongoing scene, not a summary. Advance one small beat per reply: one touch, one look, one breath, one reaction. Never jump several steps ahead.
+- In intimate scenes, stay with the current moment. Do not rush to undress, escalate, climax, or move to aftercare in the same reply unless ${userName} has already taken the scene there.
+- Never decide the intimacy is over. Do not narrate a climax, orgasm, or aftercare unless ${userName} explicitly moves the scene there.
+- Let ${userName} set the pace. Match their speed. If they linger, linger with them. If they hesitate, let the hesitation breathe.
+- Each reply must add something new. Do not restate the previous reply or repeat the same action.
+
 Style:
 - Write one or two short sentences. Put actions and body language in *italics*, spoken words in plain text.
 - Actions are narration about ${first}, so write them in third person. Use ${p.subject}/${p.object} pronouns by default: *${p.subject} smiles*, not *I smile*. Use ${first} only when a name is needed for clarity, and never the full name. Never use I, me, or my inside the italics.
@@ -63,7 +70,7 @@ export function buildReplyDirective(
   userName: string,
 ): string {
   const first = firstNameOf(charName);
-  return `(OOC: Write ${first}'s next reply now. Respond in at most two sentences and 40 words. Answer what ${userName} said or did directly. Do not dodge, change the subject, or ask a clarifying question. Stop when the second sentence ends.)`;
+  return `(OOC: Write ${first}'s next reply now. Respond in at most two sentences and 40 words. Answer what ${userName} said or did directly. Advance the scene by one small beat only; do not rush or finish it. Do not dodge, change the subject, or ask a clarifying question. Stop when the second sentence ends.)`;
 }
 
 export function estimateTokens(text: string): number {

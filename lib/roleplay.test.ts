@@ -169,6 +169,17 @@ describe("ROLEPLAY_RULES", () => {
     expect(rules).toContain("Use she/her pronouns by default");
     expect(rules).not.toContain("You are Iroha Natsume,");
   });
+
+  it("paces intimate scenes one beat at a time", () => {
+    const rules = ROLEPLAY_RULES("Mara", "Ada");
+
+    expect(rules).toContain("Pace it:");
+    expect(rules).toContain("Advance one small beat per reply");
+    expect(rules).toContain("Never decide the intimacy is over.");
+    expect(rules).toContain(
+      "Do not narrate a climax, orgasm, or aftercare unless Ada explicitly moves the scene there.",
+    );
+  });
 });
 
 describe("buildReplyDirective", () => {
@@ -177,6 +188,7 @@ describe("buildReplyDirective", () => {
 
     expect(directive).toContain("Write Mara's next reply now.");
     expect(directive).toContain("Answer what Ada said or did directly.");
+    expect(directive).toContain("Advance the scene by one small beat only");
     expect(directive).toContain("at most two sentences and 40 words");
     expect(directive).toContain("Do not dodge");
   });
