@@ -5,6 +5,14 @@ import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { CharacterDto } from "@/lib/characters";
 import { characterPronounsSchema } from "@/lib/character-schema";
 import { firstNameOf } from "@/lib/action-narration";
+import {
+  extractMemory,
+  forgetFact,
+  forgetPin,
+  parseMemory,
+  togglePinned,
+  type ChatMemory,
+} from "@/lib/chat-memory";
 import type {
   ChatDetailDto,
   ChatMessageDto,
@@ -149,6 +157,7 @@ export async function getChatForUser(
       personaDisplayName: personas.displayName,
       personaCallName: personas.callName,
       personaText: personas.persona,
+      memory: chats.memory,
     })
     .from(chats)
     .innerJoin(characters, eq(chats.characterId, characters.id))
@@ -191,6 +200,7 @@ export async function getChatForUser(
       avatar_url: row.characterAvatarUrl,
     },
     persona,
+    memory: parseMemory(row.memory),
     last_message: chatMessages.at(-1)?.content ?? null,
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
@@ -350,18 +360,140 @@ export async function deleteMessageForUser({
   messageId: string;
   userId: string;
 }): Promise<boolean> {
-  const [deleted] = await db
-    .delete(messages)
-    .where(
+  return db.transaction(async (tx) => {
+    const [deleted] = await tx
+      .delete(messages)
+      .where(
+        and(
+          eq(messages.id, messageId),
+          eq(messages.chatId, chatId),
+          eq(messages.userId, userId),
+        ),
+      )
+      .returning({ id: messages.id });
+
+    if (!deleted) {
+      return false;
+    }
+
+    // A deleted message should not keep coming back through a pinned memory.
+    const [chatRow] = await tx
+      .select({ memory: chats.memory })
+      .from(chats)
+      .where(and(eq(chats.id, chatId), eq(chats.userId, userId)))
+      .limit(1);
+
+    const memory = parseMemory(chatRow?.memory);
+    if (memory.pinned.some((item) => item.id === messageId)) {
+      await tx
+        .update(chats)
+        .set({ memory: forgetPin(memory, messageId) })
+        .where(and(eq(chats.id, chatId), eq(chats.userId, userId)));
+    }
+
+    return true;
+  });
+}
+
+/** Loads a chat's compact memory without pulling the whole transcript. */
+export async function getChatMemory({
+  chatId,
+  userId,
+}: {
+  chatId: string;
+  userId: string;
+}): Promise<ChatMemory | null> {
+  const [row] = await db
+    .select({ memory: chats.memory })
+    .from(chats)
+    .where(and(eq(chats.id, chatId), eq(chats.userId, userId)))
+    .limit(1);
+
+  return row ? parseMemory(row.memory) : null;
+}
+
+async function writeChatMemory({
+  chatId,
+  userId,
+  memory,
+}: {
+  chatId: string;
+  userId: string;
+  memory: ChatMemory;
+}): Promise<ChatMemory | null> {
+  const [updated] = await db
+    .update(chats)
+    .set({ memory })
+    .where(and(eq(chats.id, chatId), eq(chats.userId, userId)))
+    .returning({ id: chats.id });
+
+  return updated ? memory : null;
+}
+
+/**
+ * Pins or unpins one message. Pinning copies the text into memory so the
+ * detail survives after the message scrolls out of the prompt budget.
+ */
+export async function togglePinForUser({
+  chatId,
+  userId,
+  messageId,
+}: {
+  chatId: string;
+  userId: string;
+  messageId: string;
+}): Promise<{ memory: ChatMemory; pinned: boolean } | null> {
+  const [row] = await db
+    .select({ memory: chats.memory, content: messages.content })
+    .from(chats)
+    .innerJoin(
+      messages,
       and(
+        eq(messages.chatId, chats.id),
         eq(messages.id, messageId),
-        eq(messages.chatId, chatId),
         eq(messages.userId, userId),
       ),
     )
-    .returning({ id: messages.id });
+    .where(and(eq(chats.id, chatId), eq(chats.userId, userId)))
+    .limit(1);
 
-  return Boolean(deleted);
+  if (!row) {
+    return null;
+  }
+
+  const result = togglePinned(parseMemory(row.memory), {
+    id: messageId,
+    content: row.content,
+  });
+
+  const memory = await writeChatMemory({
+    chatId,
+    userId,
+    memory: result.memory,
+  });
+
+  return memory ? { memory, pinned: result.pinned } : null;
+}
+
+export async function forgetFactForUser({
+  chatId,
+  userId,
+  fact,
+}: {
+  chatId: string;
+  userId: string;
+  fact: string;
+}): Promise<ChatMemory | null> {
+  const memory = await getChatMemory({ chatId, userId });
+  if (!memory) {
+    return null;
+  }
+
+  return writeChatMemory({
+    chatId,
+    userId,
+    memory: forgetFact(memory, fact),
+  });
 }
 
 export async function saveExchange({
@@ -376,6 +508,12 @@ export async function saveExchange({
   replyContent: string;
 }): Promise<{ userMessage: ChatMessageDto; reply: ChatMessageDto }> {
   return db.transaction(async (tx) => {
+    const [chatRow] = await tx
+      .select({ memory: chats.memory })
+      .from(chats)
+      .where(and(eq(chats.id, chatId), eq(chats.userId, userId)))
+      .limit(1);
+
     const [userMessage] = await tx
       .insert(messages)
       .values({
@@ -398,7 +536,10 @@ export async function saveExchange({
 
     await tx
       .update(chats)
-      .set({ updatedAt: new Date() })
+      .set({
+        updatedAt: new Date(),
+        memory: extractMemory(parseMemory(chatRow?.memory), userContent),
+      })
       .where(and(eq(chats.id, chatId), eq(chats.userId, userId)));
 
     return {

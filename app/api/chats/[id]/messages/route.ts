@@ -7,6 +7,7 @@ import {
   buildSystemPrompt,
   parseContextBudget,
 } from "@/lib/chat-prompt";
+import { formatMemory } from "@/lib/chat-memory";
 import { chatMessageInputSchema } from "@/lib/chat-schema";
 import { toFieldErrors, isUuid } from "@/lib/character-schema";
 import { getChatForUser, saveExchange } from "@/lib/chats-data";
@@ -87,6 +88,7 @@ export async function POST(request: Request, context: RouteContext) {
       },
       userName,
       userPersona,
+      memory: formatMemory(chat.memory),
     });
 
     const history = [

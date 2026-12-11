@@ -21,6 +21,7 @@ export type ChatMessageDto = {
 
 import type { PersonaSummary } from "@/lib/personas";
 import type { CharacterPronouns } from "@/lib/character-schema";
+import type { ChatMemory } from "@/lib/chat-memory";
 
 export type ChatSummaryDto = {
   id: string;
@@ -34,5 +35,6 @@ export type ChatSummaryDto = {
 export type ChatDetailDto = Omit<ChatSummaryDto, "character"> & {
   character: ChatCharacterFullDto;
   persona: PersonaSummary | null;
+  memory: ChatMemory;
   messages: ChatMessageDto[];
 };

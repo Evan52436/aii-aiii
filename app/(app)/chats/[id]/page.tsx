@@ -39,6 +39,7 @@ export default async function ChatPage({
       character={chat.character}
       initialMessages={chat.messages}
       initialPersona={chat.persona}
+      initialMemory={chat.memory}
       personas={personas}
     />
   );

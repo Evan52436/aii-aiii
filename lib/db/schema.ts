@@ -3,6 +3,7 @@ import {
   boolean,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   real,
@@ -11,6 +12,8 @@ import {
   uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
+
+import type { ChatMemory } from "@/lib/chat-memory";
 
 export const characterVisibility = pgEnum("character_visibility", [
   "private",
@@ -65,6 +68,11 @@ export const chats = pgTable(
     personaId: uuid("persona_id").references(() => personas.id, {
       onDelete: "set null",
     }),
+    // Small, durable facts worth keeping across the whole scene. Kept compact on
+    // purpose: it replaces old history instead of growing the prompt.
+    memory: jsonb("memory").$type<ChatMemory>().notNull().default(
+      sql`'{"scene":"","facts":[],"pinned":[]}'::jsonb`,
+    ),
     title: text("title").notNull().default(""),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

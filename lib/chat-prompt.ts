@@ -69,10 +69,12 @@ export function buildSystemPrompt({
   character,
   userName,
   userPersona,
+  memory,
 }: {
   character: PromptCharacter;
   userName: string;
   userPersona: string;
+  memory?: string;
 }): string {
   const sections: string[] = [];
 
@@ -99,6 +101,12 @@ export function buildSystemPrompt({
 
   if (userPersona.trim()) {
     sections.push(`About ${userName}:\n${userPersona.trim()}`);
+  }
+
+  if (memory?.trim()) {
+    sections.push(
+      `What you remember from earlier (treat as true, do not quote it back):\n${memory.trim()}`,
+    );
   }
 
   sections.push(

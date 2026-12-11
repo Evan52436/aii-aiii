@@ -75,6 +75,32 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("Persona:\nDry, patient");
   });
 
+  it("adds remembered details before the rules", () => {
+    const prompt = buildSystemPrompt({
+      character,
+      userName: "Ada",
+      userPersona: "",
+      memory: "Scene: At the old library\nFacts:\n- Likes: rain",
+    });
+
+    expect(prompt).toContain("What you remember from earlier");
+    expect(prompt).toContain("Scene: At the old library");
+    expect(prompt.indexOf("What you remember")).toBeLessThan(
+      prompt.indexOf("Stay in the scene:"),
+    );
+  });
+
+  it("skips an empty memory block", () => {
+    const prompt = buildSystemPrompt({
+      character,
+      userName: "Ada",
+      userPersona: "",
+      memory: "   ",
+    });
+
+    expect(prompt).not.toContain("What you remember");
+  });
+
   it("clips long example dialogue so the cold prompt stays cheap", () => {
     const longExample = Array.from(
       { length: 60 },

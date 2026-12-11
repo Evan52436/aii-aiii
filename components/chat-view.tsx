@@ -1,6 +1,14 @@
 "use client";
 
-import { ChevronLeft, Loader2, Send, Trash2 } from "lucide-react";
+import {
+  Bookmark,
+  BookmarkCheck,
+  Brain,
+  ChevronLeft,
+  Loader2,
+  Send,
+  Trash2,
+} from "lucide-react";
 import Link from "next/link";
 import {
   useEffect,
@@ -19,6 +27,7 @@ import { Modal } from "@/components/ui/modal";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import type { ChatCharacterFullDto, ChatMessageDto } from "@/lib/chats";
+import type { ChatMemory } from "@/lib/chat-memory";
 import type { PersonaSummary } from "@/lib/personas";
 import { parseRichText } from "@/lib/rich-text";
 import { cn } from "@/lib/utils";
@@ -53,21 +62,27 @@ export function ChatView({
   character,
   initialMessages,
   initialPersona,
+  initialMemory,
   personas,
 }: {
   chatId: string;
   character: ChatCharacterFullDto;
   initialMessages: ChatMessageDto[];
   initialPersona: PersonaSummary | null;
+  initialMemory: ChatMemory;
   personas: PersonaSummary[];
 }) {
   const toast = useToast();
   const [messages, setMessages] = useState(initialMessages);
   const [persona, setPersona] = useState(initialPersona);
+  const [memory, setMemory] = useState(initialMemory);
   const [input, setInput] = useState("");
   const [pending, setPending] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ChatMessageDto | null>(null);
+  const [actionTarget, setActionTarget] = useState<ChatMessageDto | null>(null);
+  const [memoryOpen, setMemoryOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [pinning, setPinning] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const longPressTimer = useRef<number | null>(null);
@@ -160,7 +175,7 @@ export function ChatView({
     longPressTimer.current = window.setTimeout(() => {
       longPressTimer.current = null;
       longPressStart.current = null;
-      setDeleteTarget(message);
+      setActionTarget(message);
     }, 550);
   }
 
@@ -183,7 +198,66 @@ export function ChatView({
     }
     event.preventDefault();
     cancelLongPress();
-    setDeleteTarget(message);
+    setActionTarget(message);
+  }
+
+  const pinnedIds = new Set(memory.pinned.map((item) => item.id));
+
+  async function togglePin(message: ChatMessageDto) {
+    if (pinning) {
+      return;
+    }
+
+    setPinning(true);
+    try {
+      const response = await fetch(`/api/chats/${chatId}/memory`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ messageId: message.id }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { memory?: ChatMemory; pinned?: boolean; error?: string }
+        | null;
+
+      if (!response.ok || !data?.memory) {
+        throw new Error(data?.error ?? "Could not update memory.");
+      }
+
+      setMemory(data.memory);
+      toast.success(
+        data.pinned ? "Remembered for this chat." : "Removed from memory.",
+      );
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not update memory.",
+      );
+    } finally {
+      setPinning(false);
+    }
+  }
+
+  async function forgetFact(fact: string) {
+    try {
+      const response = await fetch(`/api/chats/${chatId}/memory`, {
+        method: "DELETE",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ fact }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { memory?: ChatMemory; error?: string }
+        | null;
+
+      if (!response.ok || !data?.memory) {
+        throw new Error(data?.error ?? "Could not update memory.");
+      }
+
+      setMemory(data.memory);
+      toast.success("Forgotten.");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not update memory.",
+      );
+    }
   }
 
   async function confirmDelete() {
@@ -210,7 +284,12 @@ export function ChatView({
       setMessages((current) =>
         current.filter((message) => message.id !== target.id),
       );
+      setMemory((current) => ({
+        ...current,
+        pinned: current.pinned.filter((item) => item.id !== target.id),
+      }));
       setDeleteTarget(null);
+      setActionTarget(null);
       toast.success("Message deleted.");
     } catch (error) {
       toast.error(
@@ -296,7 +375,7 @@ export function ChatView({
         height: "var(--chat-height, 100dvh)",
       }}
     >
-      <header className="grid h-16 shrink-0 grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-2 border-b border-neutral-800 px-2 md:h-[72px] md:px-4">
+      <header className="grid h-16 shrink-0 grid-cols-[44px_minmax(0,1fr)_auto_auto] items-center gap-1 border-b border-neutral-800 px-2 md:h-[72px] md:gap-2 md:px-4">
         <Link
           href="/chats"
           aria-label="Back to chats"
@@ -319,6 +398,21 @@ export function ChatView({
             </span>
           </span>
         </Link>
+
+        <button
+          type="button"
+          onClick={() => setMemoryOpen(true)}
+          aria-label="What this chat remembers"
+          className="relative grid size-11 place-items-center rounded-full text-neutral-300 transition-colors hover:bg-neutral-800 hover:text-neutral-100"
+        >
+          <Brain className="size-5" aria-hidden="true" />
+          {memory.pinned.length + memory.facts.length > 0 ? (
+            <span
+              aria-hidden="true"
+              className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-neutral-300"
+            />
+          ) : null}
+        </button>
 
         <ChatPersonaButton
           chatId={chatId}
@@ -399,22 +493,59 @@ export function ChatView({
                     <RichText text={message.content} />
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setDeleteTarget(message)}
-                    disabled={pending || deleting}
-                    aria-label={
-                      isUser
-                        ? "Delete your message"
-                        : `Delete ${character.name}'s message`
-                    }
+                  <div
                     className={cn(
-                      "absolute z-10 hidden size-11 place-items-center rounded-full border border-neutral-800 bg-bg text-neutral-500 opacity-0 transition-opacity hover:text-neutral-100 group-hover:opacity-100 focus-visible:opacity-100 md:grid",
+                      "absolute z-10 hidden flex-col gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 md:flex",
                       isUser ? "-left-12 top-0" : "-right-12 top-6",
                     )}
                   >
-                    <Trash2 className="size-4" aria-hidden="true" />
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => togglePin(message)}
+                      disabled={pending || pinning}
+                      aria-pressed={pinnedIds.has(message.id)}
+                      aria-label={
+                        pinnedIds.has(message.id)
+                          ? "Remove from memory"
+                          : "Remember this message"
+                      }
+                      className={cn(
+                        "grid size-11 place-items-center rounded-full border border-neutral-800 bg-bg text-neutral-500 transition-colors hover:text-neutral-100",
+                        pinnedIds.has(message.id) && "text-neutral-100",
+                      )}
+                    >
+                      {pinnedIds.has(message.id) ? (
+                        <BookmarkCheck className="size-4" aria-hidden="true" />
+                      ) : (
+                        <Bookmark className="size-4" aria-hidden="true" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(message)}
+                      disabled={pending || deleting}
+                      aria-label={
+                        isUser
+                          ? "Delete your message"
+                          : `Delete ${character.name}'s message`
+                      }
+                      className="grid size-11 place-items-center rounded-full border border-neutral-800 bg-bg text-neutral-500 transition-colors hover:text-neutral-100"
+                    >
+                      <Trash2 className="size-4" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  {pinnedIds.has(message.id) ? (
+                    <p
+                      className={cn(
+                        "mt-1 flex items-center gap-1 text-[11px] text-neutral-500",
+                        isUser ? "justify-end" : "justify-start",
+                      )}
+                    >
+                      <BookmarkCheck className="size-3" aria-hidden="true" />
+                      Remembered
+                    </p>
+                  ) : null}
                 </div>
               </div>
             );
@@ -490,6 +621,133 @@ export function ChatView({
           ) : null}
         </div>
       </form>
+
+      <Modal
+        open={actionTarget !== null}
+        onClose={() => setActionTarget(null)}
+        title="Message"
+        description="Keep it in memory so it survives a long chat, or remove it from the history."
+      >
+        {actionTarget ? (
+          <p className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-neutral-800 bg-neutral-950 px-3 py-2.5 text-sm leading-6 text-neutral-300">
+            {actionTarget.content}
+          </p>
+        ) : null}
+        <div className="mt-5 flex flex-col gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => {
+              if (actionTarget) {
+                void togglePin(actionTarget);
+              }
+            }}
+            disabled={pinning}
+          >
+            <Bookmark className="size-4" aria-hidden="true" />
+            {actionTarget && pinnedIds.has(actionTarget.id)
+              ? "Remove from memory"
+              : "Remember this"}
+          </Button>
+          <Button
+            type="button"
+            onClick={() => {
+              if (actionTarget) {
+                setDeleteTarget(actionTarget);
+                setActionTarget(null);
+              }
+            }}
+            className="bg-red-600 text-white hover:bg-red-500"
+          >
+            <Trash2 className="size-4" aria-hidden="true" />
+            Delete message
+          </Button>
+          <Button
+            type="button"
+            variant="quiet"
+            onClick={() => setActionTarget(null)}
+          >
+            Cancel
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal
+        open={memoryOpen}
+        onClose={() => setMemoryOpen(false)}
+        title="What this chat remembers"
+        description="A short summary rides along with every reply, so older details do not slow the model down."
+      >
+        <div className="space-y-4 text-sm leading-6 text-neutral-300">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+              Scene
+            </p>
+            <p className="mt-1">
+              {memory.scene || "Nothing pinned here yet."}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+              Remembered details
+            </p>
+            {memory.pinned.length === 0 ? (
+              <p className="mt-1 text-neutral-400">
+                Long press a message and choose Remember this.
+              </p>
+            ) : (
+              <ul className="mt-1 space-y-2">
+                {memory.pinned.map((item) => (
+                  <li
+                    key={item.id}
+                    className="flex items-start justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-950 px-3 py-2"
+                  >
+                    <span className="min-w-0 break-words">{item.text}</span>
+                    <button
+                      type="button"
+                      onClick={() => togglePin({ id: item.id, role: "user", content: item.text, created_at: "" })}
+                      disabled={pinning}
+                      className="shrink-0 rounded-lg px-2 py-1 text-xs text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100"
+                    >
+                      Forget
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+              Learned facts
+            </p>
+            {memory.facts.length === 0 ? (
+              <p className="mt-1 text-neutral-400">
+                Things you say about yourself show up here.
+              </p>
+            ) : (
+              <ul className="mt-1 space-y-2">
+                {memory.facts.map((fact) => (
+                  <li
+                    key={fact}
+                    className="flex items-start justify-between gap-3 rounded-xl border border-neutral-800 bg-neutral-950 px-3 py-2"
+                  >
+                    <span className="min-w-0 break-words">{fact}</span>
+                    <button
+                      type="button"
+                      onClick={() => void forgetFact(fact)}
+                      className="shrink-0 rounded-lg px-2 py-1 text-xs text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100"
+                    >
+                      Forget
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         open={deleteTarget !== null}

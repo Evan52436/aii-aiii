@@ -1,0 +1,1 @@
+ALTER TABLE "chats" ADD COLUMN "memory" jsonb DEFAULT '{"scene":"","facts":[],"pinned":[]}'::jsonb NOT NULL;
