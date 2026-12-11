@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 
 import type { CharacterDto } from "@/lib/characters";
 import { characterPronounsSchema } from "@/lib/character-schema";
@@ -312,6 +312,7 @@ async function renameOpeningGreeting({
         eq(messages.chatId, chatId),
         eq(messages.userId, userId),
         eq(messages.role, "user"),
+        ne(messages.content, ""),
       ),
     )
     .limit(1);

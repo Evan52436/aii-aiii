@@ -7,8 +7,6 @@ export const startChatInputSchema = z.object({
 export const chatMessageInputSchema = z.object({
   content: z
     .string()
-    .trim()
-    .min(1, "Write a message.")
     .max(4000, "Messages must be 4000 characters or fewer."),
 });
 

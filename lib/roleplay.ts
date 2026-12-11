@@ -68,8 +68,12 @@ Most important: answer the thing ${userName} actually said or did. Do not dodge 
 export function buildReplyDirective(
   charName: string,
   userName: string,
+  { continuation = false }: { continuation?: boolean } = {},
 ): string {
   const first = firstNameOf(charName);
+  if (continuation) {
+    return `(OOC: ${userName} stayed silent to let you keep going. Continue the scene from your own last message as ${first}. Do not repeat your previous words or actions. Advance exactly one small beat: one action, one line, or one observation. Respond in at most two sentences and 40 words. Do not ask ${userName} a question, do not summarize, and do not end the scene. Stop when the second sentence ends.)`;
+  }
   return `(OOC: Write ${first}'s next reply now. Respond in at most two sentences and 40 words. Answer what ${userName} said or did directly. Advance the scene by one small beat only; do not rush or finish it. Do not dodge, change the subject, or ask a clarifying question. Stop when the second sentence ends.)`;
 }
 

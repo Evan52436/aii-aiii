@@ -66,6 +66,12 @@ export async function POST(request: Request, context: RouteContext) {
       return notFound();
     }
 
+    // A blank message is a deliberate nudge: the user wants the character to
+    // keep going on their own. Store it empty and steer the reply with a
+    // continuation directive instead of an answer.
+    const content = parsed.data.content.trim();
+    const isContinuation = content.length === 0;
+
     const profile = await getUserProfile(userId);
     const persona = chat.persona;
     // The selected persona names and describes you to the character. Use the
@@ -96,7 +102,7 @@ export async function POST(request: Request, context: RouteContext) {
         role: message.role,
         content: message.content,
       })),
-      { role: "user" as const, content: parsed.data.content },
+      { role: "user" as const, content },
     ];
 
     const prompt = buildPromptMessages({
@@ -104,7 +110,9 @@ export async function POST(request: Request, context: RouteContext) {
       history,
       budget: parseContextBudget(process.env.CONTEXT_BUDGET),
       reserve: REPLY_MAX_TOKENS + 64,
-      replyDirective: buildReplyDirective(chat.character.name, userName),
+      replyDirective: buildReplyDirective(chat.character.name, userName, {
+        continuation: isContinuation,
+      }),
     });
 
     const rawReply = await callChatCompletion({
@@ -128,7 +136,7 @@ export async function POST(request: Request, context: RouteContext) {
     const exchange = await saveExchange({
       chatId: id,
       userId,
-      userContent: parsed.data.content,
+      userContent: content,
       replyContent: reply,
     });
 

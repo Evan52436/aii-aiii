@@ -207,6 +207,10 @@ export function ChatView({
     if (pinning) {
       return;
     }
+    if (!message.content.trim()) {
+      toast.error("There is nothing to remember in a blank message.");
+      return;
+    }
 
     setPinning(true);
     try {
@@ -304,10 +308,12 @@ export function ChatView({
 
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const content = input.trim();
-    if (!content || pending) {
+    if (pending) {
       return;
     }
+
+    // An empty send is intentional: it tells the character to keep going.
+    const content = input.trim();
 
     const optimistic: ChatMessageDto = {
       id: `pending-${Date.now()}`,
@@ -490,7 +496,13 @@ export function ChatView({
                         : "text-neutral-200",
                     )}
                   >
-                    <RichText text={message.content} />
+                    {message.content.trim() ? (
+                      <RichText text={message.content} />
+                    ) : (
+                      <span className="text-sm italic text-neutral-400">
+                        Continue
+                      </span>
+                    )}
                   </div>
 
                   <div
@@ -595,8 +607,14 @@ export function ChatView({
             />
             <Button
               type="submit"
-              disabled={pending || input.trim().length === 0}
-              aria-label={pending ? `Waiting for ${character.name}` : "Send message"}
+              disabled={pending}
+              aria-label={
+                pending
+                  ? `Waiting for ${character.name}`
+                  : input.trim()
+                    ? "Send message"
+                    : `Let ${character.name} continue`
+              }
               className="size-11 shrink-0 rounded-full p-0"
             >
               {pending ? (

@@ -183,7 +183,7 @@ describe("ROLEPLAY_RULES", () => {
 });
 
 describe("buildReplyDirective", () => {
-  it("names the character and asks for a direct answer", () => {
+  it("asks for a direct answer", () => {
     const directive = buildReplyDirective("Mara", "Ada");
 
     expect(directive).toContain("Write Mara's next reply now.");
@@ -191,5 +191,16 @@ describe("buildReplyDirective", () => {
     expect(directive).toContain("Advance the scene by one small beat only");
     expect(directive).toContain("at most two sentences and 40 words");
     expect(directive).toContain("Do not dodge");
+  });
+
+  it("turns a blank message into a continuation, not an answer", () => {
+    const directive = buildReplyDirective("Mara", "Ada", {
+      continuation: true,
+    });
+
+    expect(directive).toContain("Ada stayed silent");
+    expect(directive).toContain("Continue the scene from your own last message");
+    expect(directive).toContain("Do not repeat your previous words or actions");
+    expect(directive).not.toContain("Answer what Ada said or did directly");
   });
 });
