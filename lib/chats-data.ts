@@ -341,6 +341,29 @@ async function renameOpeningGreeting({
   }
 }
 
+export async function deleteMessageForUser({
+  chatId,
+  messageId,
+  userId,
+}: {
+  chatId: string;
+  messageId: string;
+  userId: string;
+}): Promise<boolean> {
+  const [deleted] = await db
+    .delete(messages)
+    .where(
+      and(
+        eq(messages.id, messageId),
+        eq(messages.chatId, chatId),
+        eq(messages.userId, userId),
+      ),
+    )
+    .returning({ id: messages.id });
+
+  return Boolean(deleted);
+}
+
 export async function saveExchange({
   chatId,
   userId,

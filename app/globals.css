@@ -124,4 +124,14 @@
   .skip-link:focus {
     @apply not-sr-only fixed left-4 top-4 z-50 rounded-xl bg-neutral-100 px-4 py-2 text-sm font-semibold text-neutral-950;
   }
+
+  .message-longpress {
+    -webkit-touch-callout: none;
+  }
+
+  @media (pointer: coarse) {
+    .message-longpress {
+      user-select: none;
+    }
+  }
 }

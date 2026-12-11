@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, Loader2, Send } from "lucide-react";
+import { ChevronLeft, Loader2, Send, Trash2 } from "lucide-react";
 import Link from "next/link";
 import {
   useEffect,
@@ -8,11 +8,14 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 
 import { ChatPersonaButton } from "@/components/chat-persona-button";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { Modal } from "@/components/ui/modal";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import type { ChatCharacterFullDto, ChatMessageDto } from "@/lib/chats";
@@ -63,8 +66,12 @@ export function ChatView({
   const [persona, setPersona] = useState(initialPersona);
   const [input, setInput] = useState("");
   const [pending, setPending] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ChatMessageDto | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const longPressTimer = useRef<number | null>(null);
+  const longPressStart = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -119,6 +126,102 @@ export function ChatView({
     element.style.height = "auto";
     element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
   }, [input]);
+
+  useEffect(() => {
+    return () => cancelLongPress();
+  }, []);
+
+  function cancelLongPress() {
+    if (longPressTimer.current !== null) {
+      window.clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+    longPressStart.current = null;
+  }
+
+  function startLongPress(
+    event: ReactPointerEvent<HTMLDivElement>,
+    message: ChatMessageDto,
+  ) {
+    if (pending || deleting || message.id.startsWith("pending-")) {
+      return;
+    }
+    if (event.button !== 0) {
+      return;
+    }
+
+    const target = event.target;
+    if (target instanceof Element && target.closest("button, a")) {
+      return;
+    }
+
+    cancelLongPress();
+    longPressStart.current = { x: event.clientX, y: event.clientY };
+    longPressTimer.current = window.setTimeout(() => {
+      longPressTimer.current = null;
+      longPressStart.current = null;
+      setDeleteTarget(message);
+    }, 550);
+  }
+
+  function trackLongPress(event: ReactPointerEvent<HTMLDivElement>) {
+    const start = longPressStart.current;
+    if (!start) {
+      return;
+    }
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8) {
+      cancelLongPress();
+    }
+  }
+
+  function openMessageActions(
+    event: ReactMouseEvent<HTMLDivElement>,
+    message: ChatMessageDto,
+  ) {
+    if (pending || deleting || message.id.startsWith("pending-")) {
+      return;
+    }
+    event.preventDefault();
+    cancelLongPress();
+    setDeleteTarget(message);
+  }
+
+  async function confirmDelete() {
+    const target = deleteTarget;
+    if (!target || deleting) {
+      return;
+    }
+
+    setDeleting(true);
+
+    try {
+      const response = await fetch(
+        `/api/chats/${chatId}/messages/${target.id}`,
+        { method: "DELETE" },
+      );
+      const data = (await response.json().catch(() => null)) as
+        | { error?: string }
+        | null;
+
+      if (!response.ok) {
+        throw new Error(data?.error ?? "Could not delete the message.");
+      }
+
+      setMessages((current) =>
+        current.filter((message) => message.id !== target.id),
+      );
+      setDeleteTarget(null);
+      toast.success("Message deleted.");
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not delete the message.",
+      );
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -253,9 +356,15 @@ export function ChatView({
               <div
                 key={message.id}
                 className={cn(
-                  "flex gap-2.5",
+                  "message-longpress group flex gap-2.5",
                   isUser ? "justify-end" : "justify-start",
                 )}
+                onPointerDown={(event) => startLongPress(event, message)}
+                onPointerMove={trackLongPress}
+                onPointerUp={cancelLongPress}
+                onPointerCancel={cancelLongPress}
+                onPointerLeave={cancelLongPress}
+                onContextMenu={(event) => openMessageActions(event, message)}
               >
                 {isUser ? null : (
                   <Avatar
@@ -268,7 +377,7 @@ export function ChatView({
 
                 <div
                   className={cn(
-                    "min-w-0",
+                    "relative min-w-0",
                     isUser
                       ? "max-w-[85%] sm:max-w-[75%]"
                       : "max-w-[88%] sm:max-w-[78%]",
@@ -289,6 +398,23 @@ export function ChatView({
                   >
                     <RichText text={message.content} />
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(message)}
+                    disabled={pending || deleting}
+                    aria-label={
+                      isUser
+                        ? "Delete your message"
+                        : `Delete ${character.name}'s message`
+                    }
+                    className={cn(
+                      "absolute z-10 hidden size-11 place-items-center rounded-full border border-neutral-800 bg-bg text-neutral-500 opacity-0 transition-opacity hover:text-neutral-100 group-hover:opacity-100 focus-visible:opacity-100 md:grid",
+                      isUser ? "-left-12 top-0" : "-right-12 top-6",
+                    )}
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                  </button>
                 </div>
               </div>
             );
@@ -364,6 +490,49 @@ export function ChatView({
           ) : null}
         </div>
       </form>
+
+      <Modal
+        open={deleteTarget !== null}
+        onClose={() => {
+          if (!deleting) {
+            setDeleteTarget(null);
+          }
+        }}
+        title="Delete this message?"
+        description={
+          deleteTarget
+            ? `${
+                deleteTarget.role === "user"
+                  ? "Your message"
+                  : `${character.name}'s message`
+              } will be removed. The next reply will use the history that remains.`
+            : undefined
+        }
+      >
+        {deleteTarget ? (
+          <p className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-neutral-800 bg-neutral-950 px-3 py-2.5 text-sm leading-6 text-neutral-300">
+            {deleteTarget.content}
+          </p>
+        ) : null}
+        <div className="mt-5 flex justify-end gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => setDeleteTarget(null)}
+            disabled={deleting}
+          >
+            Keep it
+          </Button>
+          <Button
+            type="button"
+            onClick={confirmDelete}
+            disabled={deleting}
+            className="bg-red-600 text-white hover:bg-red-500"
+          >
+            {deleting ? "Deleting…" : "Delete"}
+          </Button>
+        </div>
+      </Modal>
     </div>
   );
 }
