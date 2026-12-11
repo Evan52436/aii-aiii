@@ -134,7 +134,11 @@ export function PersonaManager({
                 </div>
                 <p className="mt-1 text-sm text-muted">
                   The character calls you{" "}
-                  <span className="text-fg">{persona.display_name}</span>.
+                  <span className="text-fg">
+                    {persona.call_name ||
+                      persona.display_name.split(/\s+/)[0]}
+                  </span>
+                  .
                 </p>
                 <p className="mt-1 line-clamp-2 whitespace-pre-wrap break-words text-sm leading-6 text-muted">
                   {persona.persona || "No description yet."}
@@ -223,6 +227,7 @@ function PersonaEditor({
   const initial = editor?.mode === "edit" ? editor.persona : null;
   const [name, setName] = useState(initial?.name ?? "");
   const [displayName, setDisplayName] = useState(initial?.display_name ?? "");
+  const [callName, setCallName] = useState(initial?.call_name ?? "");
   const [persona, setPersona] = useState(initial?.persona ?? "");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
@@ -233,7 +238,12 @@ function PersonaEditor({
     event.preventDefault();
     setFieldErrors({});
 
-    const parsed = personaInputSchema.safeParse({ name, displayName, persona });
+    const parsed = personaInputSchema.safeParse({
+      name,
+      displayName,
+      callName,
+      persona,
+    });
     if (!parsed.success) {
       const fields = toFieldErrors(parsed.error);
       setFieldErrors(fields);
@@ -274,7 +284,7 @@ function PersonaEditor({
       open={editor !== null}
       onClose={onClose}
       title={initial ? "Edit persona" : "New persona"}
-      description="A label for the picker, the name the character uses, and the facts it should remember about you."
+      description="A label for the picker, the name the character knows, the short name it says, and the facts it should remember about you."
     >
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
         <div>
@@ -299,7 +309,7 @@ function PersonaEditor({
 
         <div>
           <label htmlFor="persona-display-name" className="text-sm font-medium">
-            Name the character calls you
+            Name in the story
           </label>
           <Input
             id="persona-display-name"
@@ -307,14 +317,43 @@ function PersonaEditor({
             value={displayName}
             onChange={(event) => setDisplayName(event.target.value)}
             maxLength={40}
-            placeholder="Ada"
+            placeholder="Iroha Natsume"
             aria-invalid={fieldErrors.displayName ? true : undefined}
           />
           {fieldErrors.displayName ? (
             <p role="alert" className="mt-1 text-xs text-muted">
               {fieldErrors.displayName}
             </p>
-          ) : null}
+          ) : (
+            <p className="mt-1 text-xs text-muted">
+              The full name the character knows you by.
+            </p>
+          )}
+        </div>
+
+        <div>
+          <label htmlFor="persona-call-name" className="text-sm font-medium">
+            Call name
+          </label>
+          <Input
+            id="persona-call-name"
+            className="mt-2"
+            value={callName}
+            onChange={(event) => setCallName(event.target.value)}
+            maxLength={40}
+            placeholder="Iroha"
+            aria-invalid={fieldErrors.callName ? true : undefined}
+          />
+          {fieldErrors.callName ? (
+            <p role="alert" className="mt-1 text-xs text-muted">
+              {fieldErrors.callName}
+            </p>
+          ) : (
+            <p className="mt-1 text-xs text-muted">
+              Short name or nickname the character says in dialogue. Leave blank
+              to use the first word above.
+            </p>
+          )}
         </div>
 
         <div>

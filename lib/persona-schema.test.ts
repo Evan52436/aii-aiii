@@ -3,18 +3,33 @@ import { describe, expect, it } from "vitest";
 import { USER_PERSONA_MAX_CHARS, personaInputSchema } from "./persona-schema";
 
 describe("personaInputSchema", () => {
-  it("trims the label, name, and persona", () => {
+  it("trims the label, names, and persona", () => {
     const parsed = personaInputSchema.parse({
       name: "  Mara  ",
-      displayName: "  Ada  ",
+      displayName: "  Iroha Natsume  ",
+      callName: "  Iroha  ",
       persona: "  A cartographer.  ",
     });
 
     expect(parsed).toEqual({
       name: "Mara",
-      displayName: "Ada",
+      displayName: "Iroha Natsume",
+      callName: "Iroha",
       persona: "A cartographer.",
     });
+  });
+
+  it("allows a blank call name", () => {
+    const result = personaInputSchema.safeParse({
+      name: "Mara",
+      displayName: "Iroha Natsume",
+      persona: "",
+    });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.callName).toBe("");
+    }
   });
 
   it("requires a label and a name", () => {

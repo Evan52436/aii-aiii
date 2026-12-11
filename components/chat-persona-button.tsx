@@ -69,7 +69,7 @@ export function ChatPersonaButton({
         onClick={() => setOpen(true)}
         aria-label={
           current
-            ? `You are ${current.display_name}. Change persona`
+            ? `You are ${current.call_name || current.display_name.split(/\s+/)[0]}. Change persona`
             : "Choose your persona"
         }
         aria-haspopup="dialog"
@@ -127,7 +127,9 @@ export function ChatPersonaButton({
                         {persona.name}
                       </span>
                       <span className="block text-xs text-neutral-400">
-                        Called {persona.display_name}
+                        Called{" "}
+                        {persona.call_name ||
+                          persona.display_name.split(/\s+/)[0]}
                         {persona.persona ? " · has a description" : ""}
                       </span>
                     </span>

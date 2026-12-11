@@ -112,6 +112,9 @@ export const personas = pgTable(
     name: text("name").notNull(),
     // The name the character actually uses when it addresses you.
     displayName: text("display_name").notNull().default(""),
+    // Short name or nickname used in dialogue. Empty falls back to the first
+    // word of display_name.
+    callName: text("call_name").notNull().default(""),
     persona: text("persona").notNull().default(""),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

@@ -12,6 +12,7 @@ function toSummary(row: typeof personas.$inferSelect): PersonaSummary {
     id: row.id,
     name: row.name,
     display_name: row.displayName,
+    call_name: row.callName,
     persona: row.persona,
   };
 }
@@ -102,6 +103,7 @@ export async function createPersona(
         userId,
         name: input.name,
         displayName: input.displayName,
+        callName: input.callName,
         persona: input.persona,
       })
       .returning();
@@ -138,6 +140,7 @@ export async function updatePersona(
     .set({
       name: input.name,
       displayName: input.displayName,
+      callName: input.callName,
       persona: input.persona,
       updatedAt: new Date(),
     })

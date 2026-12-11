@@ -4,6 +4,7 @@ import { and, asc, desc, eq, inArray } from "drizzle-orm";
 
 import type { CharacterDto } from "@/lib/characters";
 import { characterPronounsSchema } from "@/lib/character-schema";
+import { firstNameOf } from "@/lib/action-narration";
 import type {
   ChatDetailDto,
   ChatMessageDto,
@@ -30,6 +31,14 @@ export async function createChatForCharacter(
   character: Pick<CharacterDto, "id" | "name" | "greeting">,
 ) {
   const persona = await getDefaultPersona(userId);
+  const userName =
+    persona?.call_name.trim() ||
+    firstNameOf(persona?.display_name ?? "") ||
+    "User";
+  const greeting = character.greeting
+    .trim()
+    .replace(/\{\{user\}\}/gi, () => userName)
+    .replace(/\{\{char\}\}/gi, () => firstNameOf(character.name));
 
   return db.transaction(async (tx) => {
     const [chat] = await tx
@@ -42,12 +51,12 @@ export async function createChatForCharacter(
       })
       .returning();
 
-    if (character.greeting.trim()) {
+    if (greeting) {
       await tx.insert(messages).values({
         userId,
         chatId: chat.id,
         role: "assistant",
-        content: character.greeting.trim(),
+        content: greeting,
       });
     }
 
@@ -138,6 +147,7 @@ export async function getChatForUser(
       personaId: personas.id,
       personaName: personas.name,
       personaDisplayName: personas.displayName,
+      personaCallName: personas.callName,
       personaText: personas.persona,
     })
     .from(chats)
@@ -162,6 +172,7 @@ export async function getChatForUser(
           id: row.personaId,
           name: row.personaName ?? "",
           display_name: row.personaDisplayName,
+          call_name: row.personaCallName ?? "",
           persona: row.personaText ?? "",
         }
       : await getDefaultPersona(userId);
@@ -220,6 +231,7 @@ export async function updateChatPersona({
     id: persona.id,
     name: persona.name,
     display_name: persona.displayName,
+    call_name: persona.callName,
     persona: persona.persona,
   };
 }

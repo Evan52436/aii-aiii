@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { getCurrentUserId } from "@/lib/auth";
+import { firstNameOf } from "@/lib/action-narration";
 import {
   buildPromptMessages,
   buildSystemPrompt,
@@ -66,9 +67,13 @@ export async function POST(request: Request, context: RouteContext) {
 
     const profile = await getUserProfile(userId);
     const persona = chat.persona;
-    // The selected persona names and describes you to the character. Without
-    // one, fall back to the account name and an empty description.
-    const userName = persona?.display_name.trim() || profile.displayName;
+    // The selected persona names and describes you to the character. Use the
+    // short call name first, then the first word of the full name, then the
+    // account name.
+    const userName =
+      persona?.call_name.trim() ||
+      firstNameOf(persona?.display_name ?? "") ||
+      profile.displayName;
     const userPersona = persona?.persona ?? "";
 
     const systemPrompt = buildSystemPrompt({

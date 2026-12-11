@@ -19,8 +19,13 @@ export const personaInputSchema = z.object({
   displayName: z
     .string()
     .trim()
-    .min(1, "Add the name the character should call you.")
+    .min(1, "Add the name the character should know you by.")
     .max(40, "Keep the name to 40 characters or fewer."),
+  callName: z
+    .string()
+    .trim()
+    .max(40, "Keep the call name to 40 characters or fewer.")
+    .default(""),
   persona: z
     .string()
     .trim()

@@ -28,10 +28,10 @@ rate limiting arrive later.
   and tag filtering
 - Live persona token estimate (`chars / 4`), greeting length warning, and field
   hints/placeholders
-- `/settings` for multiple personas: each one has a picker label, the name the
-  character calls you, and what it knows about you, who you are, and how you
-  met. The persona joins the cached system prompt, so it costs nothing on later
-  replies
+- `/settings` for multiple personas: each one has a picker label, the full name
+  the character knows, a short call name or nickname it says in dialogue, and
+  what it knows about you, who you are, and how you met. The persona joins the
+  cached system prompt, so it costs nothing on later replies
 - Per-chat persona picker on `/chats/[id]`: the character in that scene reads the
   selected persona, so the same character can know you under different names
   and histories. A chat without one falls back to the default persona
@@ -76,6 +76,7 @@ under `drizzle/`:
 - `0001_happy_lockheed.sql` — users
 - `0002_famous_forge.sql` — personas, chat persona, default persona
 - `0003_character_pronouns.sql` — per-character pronouns for action narration
+- `0004_persona_call_name.sql` — short call name for persona dialogue
 
 Run `bun run db:generate` only after changing `lib/db/schema.ts`.
 
@@ -495,7 +496,7 @@ with HTTP `400`.
 | Route | Method | Behavior |
 | --- | --- | --- |
 | `/api/chats` | `GET` | Calls `getCurrentUserId()` and returns only that user's chats, newest first. |
-| `/api/chats` | `POST` | Accepts `{ "character_id": "..." }`. The character must be public or owned by the current user. Creates the chat and inserts the greeting as the first assistant message. |
+| `/api/chats` | `POST` | Accepts `{ "character_id": "..." }`. The character must be public or owned by the current user. Creates the chat and inserts the greeting as the first assistant message, filling `{{user}}` with the default persona's call name. |
 | `/api/chats/[id]` | `GET` | Calls `getCurrentUserId()` and returns the chat only when `id AND user_id` match; 404 otherwise. |
 | `/api/chats/[id]` | `PUT` | Accepts `{ "persona_id": "..." }`. The persona must belong to the current user; updates only that owned chat. |
 | `/api/personas` | `GET`, `POST` | Lists the current user's personas and creates one. |
@@ -564,14 +565,18 @@ persona.
   for a scene; `user_settings.default_persona_id` is used when a chat has none
   (or after the selected persona is deleted). Both foreign keys are
   `ON DELETE SET NULL`.
-- Chat prompt assembly reads the chat's persona for the display name and
-  description, then `user_settings` for temperature. A missing persona falls
-  back to the default, then to `"User"` with an empty description.
+- `personas.call_name` is the short name the character says. If it is empty, the
+  first word of `display_name` is used, so `Iroha Natsume` becomes `Iroha`.
+- Chat prompt assembly reads the chat's persona call name and description, then
+  `user_settings` for temperature. A missing persona falls back to the default,
+  then to `"User"` with an empty description.
 - Migration `0002` backfills one persona per user from the old
   `user_settings.display_name` / `user_persona` columns, assigns it to every
   existing chat, and then drops those two columns.
 - Migration `0003` adds `characters.pronouns` and infers a starting pronoun set
   from each character's existing tagline, description, and persona text.
+- Migration `0004` adds `personas.call_name` and backfills it with the first
+  word of each persona's display name.
 - Per-chat generation settings are not stored yet. `user_settings` holds the
   user defaults; the per-chat drawer arrives in milestone 4.
 - The migrations use `gen_random_uuid()`, available on Postgres 13 and newer,
@@ -693,8 +698,9 @@ middleware.ts           redirects unauthenticated requests
 21. Run `grep -ri "gradient" app components` and confirm it returns nothing.
 22. In `/settings`, create two personas with different names and descriptions.
     The first is marked Default; edit a persona and confirm the list updates.
-23. Press Default on the second persona. Open a new chat and confirm it starts
-    with the second persona.
+23. Press Default on the second persona. Give it a full name and a shorter call
+    name, then open a new chat and confirm it starts with the second persona and
+    the greeting uses the call name.
 24. In an existing chat, open the persona button in the header, pick the other
     persona, and send a message. The reply uses the new name.
 25. Delete the default persona. The oldest remaining persona becomes the

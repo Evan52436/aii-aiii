@@ -1,6 +1,6 @@
 # Greenroom - Milestone 3 handoff
 
-Generated from the working tree. Chat core: chat list, fullscreen mobile chat, message persistence, prompt assembly, direct-answer prompt guard, stop sequences, non-streaming replies, *italic* roleplay rendering, and tests. Multiple personas with a default and a per-chat picker, plus third-person action narration using per-character pronouns. Profile login, streaming, regenerate/swipes, import/export, and rate limiting remain out of scope.
+Generated from the working tree. Chat core: chat list, fullscreen mobile chat, message persistence, prompt assembly, direct-answer prompt guard, stop sequences, non-streaming replies, *italic* roleplay rendering, and tests. Multiple personas with a default, a per-chat picker, and a short call name, plus third-person action narration using per-character pronouns. Profile login, streaming, regenerate/swipes, import/export, and rate limiting remain out of scope.
 
 ## File tree
 
@@ -52,11 +52,12 @@ Generated from the working tree. Chat core: chat list, fullscreen mobile chat, m
 - `lib/db/schema.ts`
 - `drizzle/0002_famous_forge.sql`
 - `drizzle/0003_character_pronouns.sql`
+- `drizzle/0004_persona_call_name.sql`
 - `scripts/overnight.sh`
 - `scripts/point-model.sh`
 - `vitest.config.mts`
 
-Migration `drizzle/0002_famous_forge.sql` adds the `personas` table, `chats.persona_id`, and `user_settings.default_persona_id`, backfills one persona per user from the old name/persona columns, assigns it to every existing chat, then drops those columns. Migration `drizzle/0003_character_pronouns.sql` adds `characters.pronouns` and infers a starting pronoun set from existing character text. `chats`, `messages`, and `user_settings` came from `0000_cuddly_killer_shrike.sql`; `users` is in `0001_happy_lockheed.sql`.
+Migration `drizzle/0002_famous_forge.sql` adds the `personas` table, `chats.persona_id`, and `user_settings.default_persona_id`, backfills one persona per user from the old name/persona columns, assigns it to every existing chat, then drops those columns. Migration `drizzle/0003_character_pronouns.sql` adds `characters.pronouns` and infers a starting pronoun set from existing character text. Migration `drizzle/0004_persona_call_name.sql` adds `personas.call_name` and backfills the first word of each display name. `chats`, `messages`, and `user_settings` came from `0000_cuddly_killer_shrike.sql`; `users` is in `0001_happy_lockheed.sql`.
 
 ## Full files
 
@@ -128,10 +129,10 @@ rate limiting arrive later.
   and tag filtering
 - Live persona token estimate (`chars / 4`), greeting length warning, and field
   hints/placeholders
-- `/settings` for multiple personas: each one has a picker label, the name the
-  character calls you, and what it knows about you, who you are, and how you
-  met. The persona joins the cached system prompt, so it costs nothing on later
-  replies
+- `/settings` for multiple personas: each one has a picker label, the full name
+  the character knows, a short call name or nickname it says in dialogue, and
+  what it knows about you, who you are, and how you met. The persona joins the
+  cached system prompt, so it costs nothing on later replies
 - Per-chat persona picker on `/chats/[id]`: the character in that scene reads the
   selected persona, so the same character can know you under different names
   and histories. A chat without one falls back to the default persona
@@ -176,6 +177,7 @@ under `drizzle/`:
 - `0001_happy_lockheed.sql` — users
 - `0002_famous_forge.sql` — personas, chat persona, default persona
 - `0003_character_pronouns.sql` — per-character pronouns for action narration
+- `0004_persona_call_name.sql` — short call name for persona dialogue
 
 Run `bun run db:generate` only after changing `lib/db/schema.ts`.
 
@@ -595,7 +597,7 @@ with HTTP `400`.
 | Route | Method | Behavior |
 | --- | --- | --- |
 | `/api/chats` | `GET` | Calls `getCurrentUserId()` and returns only that user's chats, newest first. |
-| `/api/chats` | `POST` | Accepts `{ "character_id": "..." }`. The character must be public or owned by the current user. Creates the chat and inserts the greeting as the first assistant message. |
+| `/api/chats` | `POST` | Accepts `{ "character_id": "..." }`. The character must be public or owned by the current user. Creates the chat and inserts the greeting as the first assistant message, filling `{{user}}` with the default persona's call name. |
 | `/api/chats/[id]` | `GET` | Calls `getCurrentUserId()` and returns the chat only when `id AND user_id` match; 404 otherwise. |
 | `/api/chats/[id]` | `PUT` | Accepts `{ "persona_id": "..." }`. The persona must belong to the current user; updates only that owned chat. |
 | `/api/personas` | `GET`, `POST` | Lists the current user's personas and creates one. |
@@ -664,14 +666,18 @@ persona.
   for a scene; `user_settings.default_persona_id` is used when a chat has none
   (or after the selected persona is deleted). Both foreign keys are
   `ON DELETE SET NULL`.
-- Chat prompt assembly reads the chat's persona for the display name and
-  description, then `user_settings` for temperature. A missing persona falls
-  back to the default, then to `"User"` with an empty description.
+- `personas.call_name` is the short name the character says. If it is empty, the
+  first word of `display_name` is used, so `Iroha Natsume` becomes `Iroha`.
+- Chat prompt assembly reads the chat's persona call name and description, then
+  `user_settings` for temperature. A missing persona falls back to the default,
+  then to `"User"` with an empty description.
 - Migration `0002` backfills one persona per user from the old
   `user_settings.display_name` / `user_persona` columns, assigns it to every
   existing chat, and then drops those two columns.
 - Migration `0003` adds `characters.pronouns` and infers a starting pronoun set
   from each character's existing tagline, description, and persona text.
+- Migration `0004` adds `personas.call_name` and backfills it with the first
+  word of each persona's display name.
 - Per-chat generation settings are not stored yet. `user_settings` holds the
   user defaults; the per-chat drawer arrives in milestone 4.
 - The migrations use `gen_random_uuid()`, available on Postgres 13 and newer,
@@ -793,8 +799,9 @@ middleware.ts           redirects unauthenticated requests
 21. Run `grep -ri "gradient" app components` and confirm it returns nothing.
 22. In `/settings`, create two personas with different names and descriptions.
     The first is marked Default; edit a persona and confirm the list updates.
-23. Press Default on the second persona. Open a new chat and confirm it starts
-    with the second persona.
+23. Press Default on the second persona. Give it a full name and a shorter call
+    name, then open a new chat and confirm it starts with the second persona and
+    the greeting uses the call name.
 24. In an existing chat, open the persona button in the header, pick the other
     persona, and send a message. The reply uses the new name.
 25. Delete the default persona. The oldest remaining persona becomes the
@@ -1502,6 +1509,7 @@ export async function PUT(request: Request, context: RouteContext) {
 import { NextResponse } from "next/server";
 
 import { getCurrentUserId } from "@/lib/auth";
+import { firstNameOf } from "@/lib/action-narration";
 import {
   buildPromptMessages,
   buildSystemPrompt,
@@ -1567,9 +1575,13 @@ export async function POST(request: Request, context: RouteContext) {
 
     const profile = await getUserProfile(userId);
     const persona = chat.persona;
-    // The selected persona names and describes you to the character. Without
-    // one, fall back to the account name and an empty description.
-    const userName = persona?.display_name.trim() || profile.displayName;
+    // The selected persona names and describes you to the character. Use the
+    // short call name first, then the first word of the full name, then the
+    // account name.
+    const userName =
+      persona?.call_name.trim() ||
+      firstNameOf(persona?.display_name ?? "") ||
+      profile.displayName;
     const userPersona = persona?.persona ?? "";
 
     const systemPrompt = buildSystemPrompt({
@@ -3744,6 +3756,7 @@ import { and, asc, desc, eq, inArray } from "drizzle-orm";
 
 import type { CharacterDto } from "@/lib/characters";
 import { characterPronounsSchema } from "@/lib/character-schema";
+import { firstNameOf } from "@/lib/action-narration";
 import type {
   ChatDetailDto,
   ChatMessageDto,
@@ -3770,6 +3783,14 @@ export async function createChatForCharacter(
   character: Pick<CharacterDto, "id" | "name" | "greeting">,
 ) {
   const persona = await getDefaultPersona(userId);
+  const userName =
+    persona?.call_name.trim() ||
+    firstNameOf(persona?.display_name ?? "") ||
+    "User";
+  const greeting = character.greeting
+    .trim()
+    .replace(/\{\{user\}\}/gi, () => userName)
+    .replace(/\{\{char\}\}/gi, () => firstNameOf(character.name));
 
   return db.transaction(async (tx) => {
     const [chat] = await tx
@@ -3782,12 +3803,12 @@ export async function createChatForCharacter(
       })
       .returning();
 
-    if (character.greeting.trim()) {
+    if (greeting) {
       await tx.insert(messages).values({
         userId,
         chatId: chat.id,
         role: "assistant",
-        content: character.greeting.trim(),
+        content: greeting,
       });
     }
 
@@ -3878,6 +3899,7 @@ export async function getChatForUser(
       personaId: personas.id,
       personaName: personas.name,
       personaDisplayName: personas.displayName,
+      personaCallName: personas.callName,
       personaText: personas.persona,
     })
     .from(chats)
@@ -3902,6 +3924,7 @@ export async function getChatForUser(
           id: row.personaId,
           name: row.personaName ?? "",
           display_name: row.personaDisplayName,
+          call_name: row.personaCallName ?? "",
           persona: row.personaText ?? "",
         }
       : await getDefaultPersona(userId);
@@ -3960,6 +3983,7 @@ export async function updateChatPersona({
     id: persona.id,
     name: persona.name,
     display_name: persona.displayName,
+    call_name: persona.callName,
     persona: persona.persona,
   };
 }
@@ -5719,6 +5743,9 @@ export const personas = pgTable(
     name: text("name").notNull(),
     // The name the character actually uses when it addresses you.
     displayName: text("display_name").notNull().default(""),
+    // Short name or nickname used in dialogue. Empty falls back to the first
+    // word of display_name.
+    callName: text("call_name").notNull().default(""),
     persona: text("persona").notNull().default(""),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -5862,7 +5889,7 @@ export function ChatPersonaButton({
         onClick={() => setOpen(true)}
         aria-label={
           current
-            ? `You are ${current.display_name}. Change persona`
+            ? `You are ${current.call_name || current.display_name.split(/\s+/)[0]}. Change persona`
             : "Choose your persona"
         }
         aria-haspopup="dialog"
@@ -5920,7 +5947,9 @@ export function ChatPersonaButton({
                         {persona.name}
                       </span>
                       <span className="block text-xs text-neutral-400">
-                        Called {persona.display_name}
+                        Called{" "}
+                        {persona.call_name ||
+                          persona.display_name.split(/\s+/)[0]}
                         {persona.persona ? " · has a description" : ""}
                       </span>
                     </span>
@@ -6084,7 +6113,11 @@ export function PersonaManager({
                 </div>
                 <p className="mt-1 text-sm text-muted">
                   The character calls you{" "}
-                  <span className="text-fg">{persona.display_name}</span>.
+                  <span className="text-fg">
+                    {persona.call_name ||
+                      persona.display_name.split(/\s+/)[0]}
+                  </span>
+                  .
                 </p>
                 <p className="mt-1 line-clamp-2 whitespace-pre-wrap break-words text-sm leading-6 text-muted">
                   {persona.persona || "No description yet."}
@@ -6173,6 +6206,7 @@ function PersonaEditor({
   const initial = editor?.mode === "edit" ? editor.persona : null;
   const [name, setName] = useState(initial?.name ?? "");
   const [displayName, setDisplayName] = useState(initial?.display_name ?? "");
+  const [callName, setCallName] = useState(initial?.call_name ?? "");
   const [persona, setPersona] = useState(initial?.persona ?? "");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
@@ -6183,7 +6217,12 @@ function PersonaEditor({
     event.preventDefault();
     setFieldErrors({});
 
-    const parsed = personaInputSchema.safeParse({ name, displayName, persona });
+    const parsed = personaInputSchema.safeParse({
+      name,
+      displayName,
+      callName,
+      persona,
+    });
     if (!parsed.success) {
       const fields = toFieldErrors(parsed.error);
       setFieldErrors(fields);
@@ -6224,7 +6263,7 @@ function PersonaEditor({
       open={editor !== null}
       onClose={onClose}
       title={initial ? "Edit persona" : "New persona"}
-      description="A label for the picker, the name the character uses, and the facts it should remember about you."
+      description="A label for the picker, the name the character knows, the short name it says, and the facts it should remember about you."
     >
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
         <div>
@@ -6249,7 +6288,7 @@ function PersonaEditor({
 
         <div>
           <label htmlFor="persona-display-name" className="text-sm font-medium">
-            Name the character calls you
+            Name in the story
           </label>
           <Input
             id="persona-display-name"
@@ -6257,14 +6296,43 @@ function PersonaEditor({
             value={displayName}
             onChange={(event) => setDisplayName(event.target.value)}
             maxLength={40}
-            placeholder="Ada"
+            placeholder="Iroha Natsume"
             aria-invalid={fieldErrors.displayName ? true : undefined}
           />
           {fieldErrors.displayName ? (
             <p role="alert" className="mt-1 text-xs text-muted">
               {fieldErrors.displayName}
             </p>
-          ) : null}
+          ) : (
+            <p className="mt-1 text-xs text-muted">
+              The full name the character knows you by.
+            </p>
+          )}
+        </div>
+
+        <div>
+          <label htmlFor="persona-call-name" className="text-sm font-medium">
+            Call name
+          </label>
+          <Input
+            id="persona-call-name"
+            className="mt-2"
+            value={callName}
+            onChange={(event) => setCallName(event.target.value)}
+            maxLength={40}
+            placeholder="Iroha"
+            aria-invalid={fieldErrors.callName ? true : undefined}
+          />
+          {fieldErrors.callName ? (
+            <p role="alert" className="mt-1 text-xs text-muted">
+              {fieldErrors.callName}
+            </p>
+          ) : (
+            <p className="mt-1 text-xs text-muted">
+              Short name or nickname the character says in dialogue. Leave blank
+              to use the first word above.
+            </p>
+          )}
         </div>
 
         <div>
@@ -6335,8 +6403,13 @@ export const personaInputSchema = z.object({
   displayName: z
     .string()
     .trim()
-    .min(1, "Add the name the character should call you.")
+    .min(1, "Add the name the character should know you by.")
     .max(40, "Keep the name to 40 characters or fewer."),
+  callName: z
+    .string()
+    .trim()
+    .max(40, "Keep the call name to 40 characters or fewer.")
+    .default(""),
   persona: z
     .string()
     .trim()
@@ -6358,18 +6431,33 @@ import { describe, expect, it } from "vitest";
 import { USER_PERSONA_MAX_CHARS, personaInputSchema } from "./persona-schema";
 
 describe("personaInputSchema", () => {
-  it("trims the label, name, and persona", () => {
+  it("trims the label, names, and persona", () => {
     const parsed = personaInputSchema.parse({
       name: "  Mara  ",
-      displayName: "  Ada  ",
+      displayName: "  Iroha Natsume  ",
+      callName: "  Iroha  ",
       persona: "  A cartographer.  ",
     });
 
     expect(parsed).toEqual({
       name: "Mara",
-      displayName: "Ada",
+      displayName: "Iroha Natsume",
+      callName: "Iroha",
       persona: "A cartographer.",
     });
+  });
+
+  it("allows a blank call name", () => {
+    const result = personaInputSchema.safeParse({
+      name: "Mara",
+      displayName: "Iroha Natsume",
+      persona: "",
+    });
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.callName).toBe("");
+    }
   });
 
   it("requires a label and a name", () => {
@@ -6413,6 +6501,7 @@ export type PersonaSummary = {
   id: string;
   name: string;
   display_name: string;
+  call_name: string;
   persona: string;
 };
 
@@ -6441,6 +6530,7 @@ function toSummary(row: typeof personas.$inferSelect): PersonaSummary {
     id: row.id,
     name: row.name,
     display_name: row.displayName,
+    call_name: row.callName,
     persona: row.persona,
   };
 }
@@ -6531,6 +6621,7 @@ export async function createPersona(
         userId,
         name: input.name,
         displayName: input.displayName,
+        callName: input.callName,
         persona: input.persona,
       })
       .returning();
@@ -6567,6 +6658,7 @@ export async function updatePersona(
     .set({
       name: input.name,
       displayName: input.displayName,
+      callName: input.callName,
       persona: input.persona,
       updatedAt: new Date(),
     })
@@ -7423,4 +7515,16 @@ describe("thirdPersonActions", () => {
     expect(thirdPersonActions("*I am here*", "James")).toBe("*James is here*");
   });
 });
+````
+
+### `drizzle/0004_persona_call_name.sql`
+
+````sql
+-- path: drizzle/0004_persona_call_name.sql
+ALTER TABLE "personas" ADD COLUMN "call_name" text DEFAULT '' NOT NULL;--> statement-breakpoint
+-- Existing personas only had a display name. Use its first word as the short
+-- name the character says, so "Iroha Natsume" becomes "Iroha" by default.
+UPDATE "personas"
+SET "call_name" = split_part(btrim("display_name"), ' ', 1)
+WHERE "call_name" = '' AND btrim("display_name") <> '';
 ````

@@ -2,6 +2,7 @@ export type PersonaSummary = {
   id: string;
   name: string;
   display_name: string;
+  call_name: string;
   persona: string;
 };
 
