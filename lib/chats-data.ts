@@ -173,7 +173,7 @@ export async function getChatForUser(
     .select()
     .from(messages)
     .where(and(eq(messages.chatId, id), eq(messages.userId, userId)))
-    .orderBy(asc(messages.createdAt), asc(messages.id));
+    .orderBy(asc(messages.createdAt), desc(messages.role), asc(messages.id));
 
   const persona: PersonaSummary | null =
     row.personaId && row.personaDisplayName !== null
@@ -396,6 +396,43 @@ export async function deleteMessageForUser({
   });
 }
 
+/** Replaces a stored assistant reply so a retry rewrites the same turn. */
+export async function updateAssistantMessageForUser({
+  chatId,
+  messageId,
+  userId,
+  content,
+}: {
+  chatId: string;
+  messageId: string;
+  userId: string;
+  content: string;
+}): Promise<ChatMessageDto | null> {
+  const [updated] = await db
+    .update(messages)
+    .set({ content })
+    .where(
+      and(
+        eq(messages.id, messageId),
+        eq(messages.chatId, chatId),
+        eq(messages.userId, userId),
+        eq(messages.role, "assistant"),
+      ),
+    )
+    .returning();
+
+  if (!updated) {
+    return null;
+  }
+
+  await db
+    .update(chats)
+    .set({ updatedAt: new Date() })
+    .where(and(eq(chats.id, chatId), eq(chats.userId, userId)));
+
+  return toMessageDto(updated);
+}
+
 /** Loads a chat's compact memory without pulling the whole transcript. */
 export async function getChatMemory({
   chatId,
@@ -515,6 +552,11 @@ export async function saveExchange({
       .where(and(eq(chats.id, chatId), eq(chats.userId, userId)))
       .limit(1);
 
+    // Both rows land in one transaction, so the database default would give
+    // them the same timestamp. Order them explicitly, otherwise a UUID tiebreak
+    // can put the reply above the user line it answered.
+    const sentAt = Date.now();
+
     const [userMessage] = await tx
       .insert(messages)
       .values({
@@ -522,6 +564,7 @@ export async function saveExchange({
         chatId,
         role: "user",
         content: userContent,
+        createdAt: new Date(sentAt),
       })
       .returning();
 
@@ -532,6 +575,7 @@ export async function saveExchange({
         chatId,
         role: "assistant",
         content: replyContent,
+        createdAt: new Date(sentAt + 1),
       })
       .returning();
 

@@ -6,6 +6,7 @@ import {
   Brain,
   ChevronLeft,
   Loader2,
+  RefreshCw,
   Send,
   Trash2,
 } from "lucide-react";
@@ -83,6 +84,7 @@ export function ChatView({
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [pinning, setPinning] = useState(false);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const longPressTimer = useRef<number | null>(null);
@@ -158,7 +160,7 @@ export function ChatView({
     event: ReactPointerEvent<HTMLDivElement>,
     message: ChatMessageDto,
   ) {
-    if (pending || deleting || message.id.startsWith("pending-")) {
+    if (pending || deleting || retryingId || message.id.startsWith("pending-")) {
       return;
     }
     if (event.button !== 0) {
@@ -193,7 +195,7 @@ export function ChatView({
     event: ReactMouseEvent<HTMLDivElement>,
     message: ChatMessageDto,
   ) {
-    if (pending || deleting || message.id.startsWith("pending-")) {
+    if (pending || deleting || retryingId || message.id.startsWith("pending-")) {
       return;
     }
     event.preventDefault();
@@ -306,9 +308,45 @@ export function ChatView({
     }
   }
 
+  async function retryReply(message: ChatMessageDto) {
+    if (pending || retryingId) {
+      return;
+    }
+
+    setRetryingId(message.id);
+
+    try {
+      const response = await fetch(
+        `/api/chats/${chatId}/messages/${message.id}`,
+        { method: "POST" },
+      );
+      const data = (await response.json().catch(() => null)) as
+        | { reply?: ChatMessageDto; error?: string }
+        | null;
+
+      if (!response.ok || !data?.reply) {
+        throw new Error(data?.error ?? "Could not try that reply again.");
+      }
+
+      const replacement = data.reply;
+      setMessages((current) =>
+        current.map((item) => (item.id === message.id ? replacement : item)),
+      );
+      toast.success("Reply rewritten.");
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not try that reply again.",
+      );
+    } finally {
+      setRetryingId(null);
+    }
+  }
+
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) {
+    if (pending || retryingId) {
       return;
     }
 
@@ -372,6 +410,10 @@ export function ChatView({
       event.currentTarget.form?.requestSubmit();
     }
   }
+
+  const lastMessage = messages.at(-1);
+  const lastAssistantId =
+    lastMessage?.role === "assistant" ? lastMessage.id : null;
 
   return (
     <div
@@ -514,7 +556,7 @@ export function ChatView({
                     <button
                       type="button"
                       onClick={() => togglePin(message)}
-                      disabled={pending || pinning}
+                      disabled={pending || pinning || !message.content.trim()}
                       aria-pressed={pinnedIds.has(message.id)}
                       aria-label={
                         pinnedIds.has(message.id)
@@ -557,6 +599,28 @@ export function ChatView({
                       <BookmarkCheck className="size-3" aria-hidden="true" />
                       Remembered
                     </p>
+                  ) : null}
+
+                  {message.id === lastAssistantId ? (
+                    <div className="mt-2 flex justify-start">
+                      <button
+                        type="button"
+                        onClick={() => retryReply(message)}
+                        disabled={pending || retryingId !== null}
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-full px-2.5 text-xs text-neutral-400 transition-colors hover:bg-neutral-800 hover:text-neutral-100 disabled:pointer-events-none disabled:opacity-60"
+                      >
+                        <RefreshCw
+                          className={cn(
+                            "size-3.5",
+                            retryingId === message.id && "animate-spin",
+                          )}
+                          aria-hidden="true"
+                        />
+                        {retryingId === message.id
+                          ? "Rewriting…"
+                          : "Try again"}
+                      </button>
+                    </div>
                   ) : null}
                 </div>
               </div>
@@ -607,9 +671,9 @@ export function ChatView({
             />
             <Button
               type="submit"
-              disabled={pending}
+              disabled={pending || retryingId !== null}
               aria-label={
-                pending
+                pending || retryingId
                   ? `Waiting for ${character.name}`
                   : input.trim()
                     ? "Send message"
@@ -660,13 +724,30 @@ export function ChatView({
                 void togglePin(actionTarget);
               }
             }}
-            disabled={pinning}
+            disabled={pinning || !actionTarget?.content.trim()}
           >
             <Bookmark className="size-4" aria-hidden="true" />
             {actionTarget && pinnedIds.has(actionTarget.id)
               ? "Remove from memory"
               : "Remember this"}
           </Button>
+          {actionTarget?.id === lastAssistantId ? (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                const target = actionTarget;
+                setActionTarget(null);
+                if (target) {
+                  void retryReply(target);
+                }
+              }}
+              disabled={retryingId !== null}
+            >
+              <RefreshCw className="size-4" aria-hidden="true" />
+              Try again
+            </Button>
+          ) : null}
           <Button
             type="button"
             onClick={() => {

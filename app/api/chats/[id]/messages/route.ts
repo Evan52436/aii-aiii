@@ -1,24 +1,11 @@
 import { NextResponse } from "next/server";
 
 import { getCurrentUserId } from "@/lib/auth";
-import { firstNameOf } from "@/lib/action-narration";
-import {
-  buildPromptMessages,
-  buildSystemPrompt,
-  parseContextBudget,
-} from "@/lib/chat-prompt";
-import { formatMemory } from "@/lib/chat-memory";
+import { generateReply } from "@/lib/chat-reply";
 import { chatMessageInputSchema } from "@/lib/chat-schema";
 import { toFieldErrors, isUuid } from "@/lib/character-schema";
 import { getChatForUser, saveExchange } from "@/lib/chats-data";
-import { callChatCompletion, LlmError } from "@/lib/llm";
-import {
-  buildReplyDirective,
-  buildStopSequences,
-  cleanReply,
-  REPLY_MAX_TOKENS,
-} from "@/lib/roleplay";
-import { getUserProfile } from "@/lib/user-profile";
+import { LlmError } from "@/lib/llm";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -72,31 +59,6 @@ export async function POST(request: Request, context: RouteContext) {
     const content = parsed.data.content.trim();
     const isContinuation = content.length === 0;
 
-    const profile = await getUserProfile(userId);
-    const persona = chat.persona;
-    // The selected persona names and describes you to the character. Use the
-    // short call name first, then the first word of the full name, then the
-    // account name.
-    const userName =
-      persona?.call_name.trim() ||
-      firstNameOf(persona?.display_name ?? "") ||
-      profile.displayName;
-    const userPersona = persona?.persona ?? "";
-
-    const systemPrompt = buildSystemPrompt({
-      character: {
-        name: chat.character.name,
-        pronouns: chat.character.pronouns,
-        tagline: chat.character.tagline,
-        description: chat.character.description,
-        persona: chat.character.persona,
-        exampleDialogue: chat.character.example_dialogue,
-      },
-      userName,
-      userPersona,
-      memory: formatMemory(chat.memory),
-    });
-
     const history = [
       ...chat.messages.map((message) => ({
         role: message.role,
@@ -105,27 +67,12 @@ export async function POST(request: Request, context: RouteContext) {
       { role: "user" as const, content },
     ];
 
-    const prompt = buildPromptMessages({
-      systemPrompt,
+    const reply = await generateReply({
+      chat,
+      userId,
       history,
-      budget: parseContextBudget(process.env.CONTEXT_BUDGET),
-      reserve: REPLY_MAX_TOKENS + 64,
-      replyDirective: buildReplyDirective(chat.character.name, userName, {
-        continuation: isContinuation,
-      }),
+      continuation: isContinuation,
     });
-
-    const rawReply = await callChatCompletion({
-      messages: prompt,
-      temperature: profile.temperature,
-      stop: buildStopSequences(userName),
-    });
-
-    const reply = cleanReply(
-      rawReply,
-      chat.character.name,
-      chat.character.pronouns,
-    );
     if (!reply) {
       return NextResponse.json(
         { error: "The model returned an empty reply. Try again." },
