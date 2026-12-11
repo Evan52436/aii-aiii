@@ -374,19 +374,23 @@ scripts/start-ai.sh
 MODEL=/path/to/stheno.gguf scripts/start-ai.sh
 ```
 
-1. **Tunnel.** Checks the `cloudflared` container, restarts it if the public
-   hostname answers HTTP 530 (connector down). A 502 is treated as healthy: the
-   tunnel is registered and only the origin is still missing.
-2. **CPU.** Switches `tuned` to `throughput-performance` and the cpufreq
+1. **CPU.** Switches `tuned` to `throughput-performance` and the cpufreq
    governor to `performance` if either slipped. Needs sudo only when it changes
    something, and warns if the laptop is on battery.
-3. **Model.** Starts `~/.local/llama-cpp/start-server.sh` with Stheno unless the
-   same model is already answering on `:5001`. A different model is stopped and
-   replaced, so switching between Stheno and the 4B is one command. Then it
-   fetches the public URL to prove the whole path works.
+2. **Model.** Starts `~/.local/llama-cpp/start-server.sh` with Stheno unless the
+   same model is already answering on `127.0.0.1:5001`. A different model is
+   stopped and replaced, so switching between Stheno and the 4B is one command.
+3. **Web.** Starts the production app on the Tailscale address, so it is
+   reachable from your tailnet but not from the LAN or the internet. It builds
+   first if `.next/BUILD_ID` is missing, and leaves a healthy app alone unless
+   `RESTART_WEB=1` is set.
 
-`PORT`, `HOST`, `CTX`, `THREADS`, `MODEL`, `RESTART`, `PUBLIC_URL` and
-`MODEL_LOG` are environment overrides; the defaults match the local CPU setup.
+There is no Docker container and no public tunnel in this path. The app calls
+the model directly over `127.0.0.1:5001`; only the web port is exposed, and only
+on the Tailscale interface.
+
+`PORT`, `HOST`, `CTX`, `THREADS`, `MODEL`, `RESTART`, `WEB_PORT`, `WEB_HOST`,
+`RESTART_WEB`, `MODEL_LOG` and `WEB_LOG` are environment overrides.
 
 ## Turning the screen off without stopping the server
 
@@ -396,7 +400,7 @@ scripts/screen-off.sh on       # or just press a key
 scripts/screen-off.sh status
 ```
 
-This is DPMS only: the model server, the web app and the tunnel keep running.
+This is DPMS only: the model server and the web app keep running.
 Hyprland 0.57 uses Lua dispatchers (`hl.dsp.dpms("off")`); older releases use
 `hyprctl dispatch dpms off`, and the script tries both. It also re-sends DPMS
 off if a stale `hypridle` resume event turns the panel back on, which is what

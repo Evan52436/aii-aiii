@@ -12,6 +12,8 @@ cd "$(dirname "$0")/.."
 
 env_file=".env.local"
 port="${PORT:-4173}"
+web_host="${WEB_HOST:-$(tailscale ip -4 2>/dev/null | head -n 1 || true)}"
+[[ -n "$web_host" ]] || web_host="127.0.0.1"
 target="${1:-}"
 
 if [[ -z "$target" ]]; then
@@ -52,8 +54,8 @@ if [[ -n "$pid" ]]; then
   sleep 2
 fi
 
-PORT="$port" setsid nohup bun run start >"/tmp/opencode/app-$port.log" 2>&1 </dev/null &
+PORT="$port" setsid nohup bun run start -- -H "$web_host" -p "$port" >"/tmp/opencode/app-$port.log" 2>&1 </dev/null &
 sleep 4
 
-echo "app restarted on http://127.0.0.1:$port"
+echo "app restarted on http://$web_host:$port"
 echo "LLM_BASE_URL=$url"

@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# Bring the whole stack up in the right order: Cloudflare tunnel, CPU
-# performance, then the model server.
+# Bring the local stack up in order: CPU performance, the model server, then
+# the web app. Nothing here needs Docker or a public tunnel.
 #
 #   scripts/start-ai.sh
 #   RESTART=1 scripts/start-ai.sh              # restart even if the same model runs
+#   RESTART_WEB=1 scripts/start-ai.sh          # restart the web app too
 #   MODEL=/path/to/other.gguf scripts/start-ai.sh
 #   CTX=8192 THREADS=10 scripts/start-ai.sh
+#   WEB_HOST=127.0.0.1 WEB_PORT=4173 scripts/start-ai.sh
 #
-# If a server is already up with a different model, it is stopped and replaced.
-# Re-running with the same model is a no-op.
+# The model stays on 127.0.0.1, so only this machine can call it. The web app
+# binds to the Tailscale address by default, so it is reachable from your
+# tailnet but not from the LAN or the internet. If Tailscale is down it falls
+# back to 127.0.0.1.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -19,10 +23,12 @@ CTX="${CTX:-4096}"
 THREADS="${THREADS:-8}"
 MODEL="${MODEL:-/run/media/chargerleptop/Windows-SSD/Users/chargerleptop/Documents/1LINUXDOWNLOAD/Llama-3.1-8B-Stheno-v3.4-Q4_K_M.gguf}"
 
-CONTAINER="${CLOUDFLARED_CONTAINER:-cloudflared}"
-COMPOSE="${CLOUDFLARED_COMPOSE:-$HOME/cf/docker-compose.yaml}"
-PUBLIC_URL="${PUBLIC_URL:-https://aii.evanpranawa.my.id}"
+WEB_PORT="${WEB_PORT:-4173}"
+WEB_HOST="${WEB_HOST:-$(tailscale ip -4 2>/dev/null | head -n 1 || true)}"
+[[ -n "$WEB_HOST" ]] || WEB_HOST="127.0.0.1"
+
 MODEL_LOG="${MODEL_LOG:-/tmp/opencode/model-$PORT.log}"
+WEB_LOG="${WEB_LOG:-/tmp/opencode/web-$WEB_PORT.log}"
 SERVER="$HOME/.local/llama-cpp/start-server.sh"
 
 say() { printf '%-9s %s\n' "$1" "$2"; }
@@ -37,54 +43,7 @@ api_key() {
   grep '^LLM_API_KEY=' .env.local 2>/dev/null | cut -d= -f2- || true
 }
 
-# --- 1. tunnel -------------------------------------------------------------
-
-tunnel_state() {
-  docker inspect -f '{{.State.Status}}' "$CONTAINER" 2>/dev/null || echo missing
-}
-
-if ! command -v docker >/dev/null; then
-  die "docker is not installed; cannot manage the cloudflared container"
-fi
-
-# A down connector answers 530 (Cloudflare error 1033). A 502 is healthy here:
-# the connector is registered, only the origin on :5001 is not up yet.
-tunnel_code() {
-  curl -s -o /dev/null -m 10 -w '%{http_code}' "$PUBLIC_URL/" 2>/dev/null || echo 000
-}
-
-if ! docker info >/dev/null 2>&1; then
-  # Docker is disabled at boot on this machine. Blocking the model start on it
-  # would leave nothing running; the local stack should still come up.
-  say tunnel "docker daemon is down; run: sudo systemctl enable --now docker"
-else
-  state="$(tunnel_state)"
-  if [[ "$state" != "running" ]]; then
-    say tunnel "container is $state; starting"
-    if [[ -f "$COMPOSE" ]]; then
-      docker compose -f "$COMPOSE" up -d >/dev/null
-    else
-      docker start "$CONTAINER" >/dev/null
-    fi
-    sleep 3
-  fi
-
-  code="$(tunnel_code)"
-  if [[ "$code" == "530" || "$code" == "000" ]]; then
-    say tunnel "not reachable (HTTP $code); restarting connector"
-    docker restart "$CONTAINER" >/dev/null
-    sleep 5
-    code="$(tunnel_code)"
-  fi
-
-  if [[ "$code" == "530" || "$code" == "000" ]]; then
-    say tunnel "still unreachable (HTTP $code); check: docker logs $CONTAINER"
-  else
-    say tunnel "up ($CONTAINER, HTTP $code)"
-  fi
-fi
-
-# --- 2. CPU performance ----------------------------------------------------
+# --- 1. CPU performance ----------------------------------------------------
 
 profile="$(tuned-adm active 2>/dev/null | sed 's/^Current active profile: //' || true)"
 governor="$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo unknown)"
@@ -114,7 +73,7 @@ for ps in /sys/class/power_supply/*; do
   fi
 done
 
-# --- 3. model server -------------------------------------------------------
+# --- 2. model server -------------------------------------------------------
 
 KEY="$(api_key)"
 [[ -n "$KEY" ]] || die "LLM_API_KEY is missing from .env.local"
@@ -181,14 +140,46 @@ else
   say model "ready on $HOST:$PORT"
 fi
 
-# --- 4. end-to-end ---------------------------------------------------------
+# --- 3. web app ------------------------------------------------------------
 
-if [[ -n "$PUBLIC_URL" ]]; then
-  if curl -fsS -m 20 -H "authorization: Bearer $KEY" "$PUBLIC_URL/v1/models" >/dev/null 2>&1; then
-    say tunnel "$PUBLIC_URL reaches the model"
-  else
-    say tunnel "warning: $PUBLIC_URL did not answer; check the tunnel ingress"
+web_up() {
+  curl -fsS -m 2 -o /dev/null "http://$WEB_HOST:$WEB_PORT/login"
+}
+
+if web_up && [[ "${RESTART_WEB:-0}" != "1" ]]; then
+  say web "already serving on $WEB_HOST:$WEB_PORT"
+else
+  pkill -f "next-server" 2>/dev/null || true
+  sleep 2
+
+  if [[ ! -f .next/BUILD_ID ]]; then
+    say build "no production build; running bun run build"
+    bun run build
   fi
+
+  mkdir -p "$(dirname "$WEB_LOG")"
+  : > "$WEB_LOG"
+  say web "starting on $WEB_HOST:$WEB_PORT"
+  PORT="$WEB_PORT" setsid nohup bun run start -- -H "$WEB_HOST" -p "$WEB_PORT" \
+    >>"$WEB_LOG" 2>&1 </dev/null &
+
+  ready=no
+  for _ in $(seq 1 30); do
+    sleep 1
+    if web_up; then ready=yes; break; fi
+    if ! pgrep -f "next-server" >/dev/null; then break; fi
+  done
+
+  if [[ "$ready" != yes ]]; then
+    say web "did not come up; last log lines:"
+    tail -n 20 "$WEB_LOG" >&2 || true
+    exit 1
+  fi
+  say web "ready on $WEB_HOST:$WEB_PORT"
 fi
 
-say done "app should point at http://$HOST:$PORT/v1"
+# --- 4. summary ------------------------------------------------------------
+
+say model "http://$HOST:$PORT/v1 (this machine only)"
+say web "http://$WEB_HOST:$WEB_PORT (tailnet only)"
+say done "local stack up; no Docker or tunnel needed"

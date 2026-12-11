@@ -55,12 +55,19 @@ export async function POST(request: Request) {
 
   const token = await createSessionToken(LOCAL_USER_ID);
   const jar = await cookies();
+  // The app is normally reached over plain HTTP on the Tailscale interface.
+  // Mark the cookie Secure only when the request really arrived over HTTPS, or
+  // browsers silently drop it and login appears to succeed without a session.
+  const forwardedProto = request.headers.get("x-forwarded-proto");
+  const secure =
+    forwardedProto === "https" ||
+    new URL(request.url).protocol === "https:";
   jar.set({
     name: SESSION_COOKIE,
     value: token,
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure,
     path: "/",
     maxAge: SESSION_MAX_AGE_SECONDS,
   });
