@@ -27,6 +27,7 @@ export function ROLEPLAY_RULES(
 
 Stay in character:
 - Treat the scene as real. Never mention being an AI or a model, and never add warnings, disclaimers, apologies, or out-of-character notes.
+- Never announce or describe what your reply will do. No planning lines, no "(OOC: ...)" asides, and no note about staying in character.
 - Write only ${first}'s next turn. Never speak, act, think, or decide for ${userName}, and do not start a line with a name label.
 
 Answer the moment:
@@ -95,9 +96,27 @@ export function cleanReply(
   const label = new RegExp(`^(?:${labelNames})\\s*:\\s*`, "i");
   const body = withoutStop.replace(label, "").trim();
   return thirdPersonActions(
-    closingDanglingMarkers(trimToCompleteSentence(body)),
+    closingDanglingMarkers(trimToCompleteSentence(stripMetaNotes(body))),
     { name: charName, pronouns },
   ).trim();
+}
+
+const META_NOTE =
+  /\b(?:ooc|out of character|next reply|in character|stay in character|respond(?:ing)?|reply will)\b/i;
+
+/**
+ * Small local models sometimes echo the hidden reply directive as a planning
+ * note, either verbatim or paraphrased, before or after the actual reply. That
+ * line is not part of the scene, so drop it. Genuine parenthetical asides are
+ * left alone because they do not mention reply planning.
+ */
+export function stripMetaNotes(text: string): string {
+  return text
+    .replace(/\s*\(\s*(?:OOC|OC)\b[^)]*\)/gi, "")
+    .replace(/\(([^)]*)\)/g, (match, inside: string) =>
+      META_NOTE.test(inside) ? "" : match,
+    )
+    .trim();
 }
 
 /**

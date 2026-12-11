@@ -83,6 +83,33 @@ describe("cleanReply", () => {
     );
   });
 
+  it("removes an echoed OOC directive before the reply", () => {
+    expect(
+      cleanReply(
+        "(OOC: Write Mara's next reply now. Respond in one sentence.)\n\n*She smiles.*",
+        "Mara",
+      ),
+    ).toBe("*She smiles.*");
+  });
+
+  it("removes a paraphrased planning note before the reply", () => {
+    expect(
+      cleanReply(
+        "(Mara's next reply will be in character as Mara, answering Ada.) *She smiles.*",
+        "Mara",
+      ),
+    ).toBe("*She smiles.*");
+  });
+
+  it("removes a planning note after the reply", () => {
+    expect(
+      cleanReply(
+        "*She smiles.* (I will respond in character next.)",
+        "Mara",
+      ),
+    ).toBe("*She smiles.*");
+  });
+
   it("leaves an unlabelled reply unchanged", () => {
     expect(cleanReply("*She smiles.*", "Mara")).toBe("*She smiles.*");
   });

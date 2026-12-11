@@ -217,6 +217,37 @@ export async function updateChatPersona({
     return null;
   }
 
+  const [chat] = await db
+    .select({ personaId: chats.personaId })
+    .from(chats)
+    .where(and(eq(chats.id, chatId), eq(chats.userId, userId)))
+    .limit(1);
+
+  if (!chat) {
+    return null;
+  }
+
+  let previousName = "";
+
+  if (chat.personaId) {
+    const [previous] = await db
+      .select({
+        displayName: personas.displayName,
+        callName: personas.callName,
+      })
+      .from(personas)
+      .where(eq(personas.id, chat.personaId))
+      .limit(1);
+
+    previousName =
+      previous?.callName.trim() || firstNameOf(previous?.displayName ?? "");
+  } else {
+    const previous = await getDefaultPersona(userId);
+    previousName =
+      previous?.call_name.trim() ||
+      firstNameOf(previous?.display_name ?? "");
+  }
+
   const [updated] = await db
     .update(chats)
     .set({ personaId: persona.id })
@@ -227,6 +258,17 @@ export async function updateChatPersona({
     return null;
   }
 
+  const nextName = persona.callName.trim() || firstNameOf(persona.displayName);
+
+  if (previousName && nextName && previousName !== nextName) {
+    await renameOpeningGreeting({
+      chatId,
+      userId,
+      from: previousName,
+      to: nextName,
+    });
+  }
+
   return {
     id: persona.id,
     name: persona.name,
@@ -234,6 +276,69 @@ export async function updateChatPersona({
     call_name: persona.callName,
     persona: persona.persona,
   };
+}
+
+/**
+ * Before the first user message, the only line in the chat is the greeting.
+ * Switching persona then should re-address that greeting, otherwise the old
+ * call name stays in the opening line and the character keeps copying it.
+ */
+async function renameOpeningGreeting({
+  chatId,
+  userId,
+  from,
+  to,
+}: {
+  chatId: string;
+  userId: string;
+  from: string;
+  to: string;
+}) {
+  const [userMessage] = await db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.chatId, chatId),
+        eq(messages.userId, userId),
+        eq(messages.role, "user"),
+      ),
+    )
+    .limit(1);
+
+  if (userMessage) {
+    return;
+  }
+
+  const [opening] = await db
+    .select({ id: messages.id, content: messages.content })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.chatId, chatId),
+        eq(messages.userId, userId),
+        eq(messages.role, "assistant"),
+      ),
+    )
+    .orderBy(asc(messages.createdAt), asc(messages.id))
+    .limit(1);
+
+  if (!opening) {
+    return;
+  }
+
+  const name = new RegExp(
+    `\\b${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
+    "g",
+  );
+  const content = opening.content.replace(name, () => to);
+
+  if (content !== opening.content) {
+    await db
+      .update(messages)
+      .set({ content })
+      .where(eq(messages.id, opening.id));
+  }
 }
 
 export async function saveExchange({
