@@ -50,7 +50,14 @@ export async function generateReply({
     },
     userName,
     userPersona: persona?.persona ?? "",
-    memory: formatMemory(chat.memory),
+  });
+
+  // The memory block changes during a chat. It rides on the newest user turn
+  // instead of the system prompt, so the cached prefix stays valid and an
+  // update costs only the few tokens in the memory block.
+  const memory = formatMemory(chat.memory);
+  const directive = buildReplyDirective(chat.character.name, userName, {
+    continuation,
   });
 
   const prompt = buildPromptMessages({
@@ -58,9 +65,9 @@ export async function generateReply({
     history,
     budget: parseContextBudget(process.env.CONTEXT_BUDGET),
     reserve: REPLY_MAX_TOKENS + 64,
-    replyDirective: buildReplyDirective(chat.character.name, userName, {
-      continuation,
-    }),
+    replyDirective: memory
+      ? `${directive}\n\nMemory (treat as true, do not quote it back):\n${memory}`
+      : directive,
   });
 
   const rawReply = await callChatCompletion({

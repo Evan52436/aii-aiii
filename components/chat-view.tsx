@@ -789,6 +789,28 @@ export function ChatView({
 
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+              Recent beats
+            </p>
+            {memory.recent.length === 0 ? (
+              <p className="mt-1 text-neutral-400">
+                A short recap appears as the scene moves.
+              </p>
+            ) : (
+              <ul className="mt-1 space-y-1.5">
+                {memory.recent.map((beat) => (
+                  <li
+                    key={beat}
+                    className="break-words rounded-xl border border-neutral-800 bg-neutral-950 px-3 py-2"
+                  >
+                    {beat}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
               Remembered details
             </p>
             {memory.pinned.length === 0 ? (

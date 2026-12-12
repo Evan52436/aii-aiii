@@ -1,21 +1,25 @@
 export type ChatMemory = {
   scene: string;
+  recent: string[];
   facts: string[];
   pinned: Array<{ id: string; text: string }>;
 };
 
 export const EMPTY_MEMORY: ChatMemory = {
   scene: "",
+  recent: [],
   facts: [],
   pinned: [],
 };
 
 const MAX_FACTS = 8;
 const MAX_PINNED = 4;
+const MAX_RECENT = 4;
 const MAX_FACT_CHARS = 90;
 const MAX_PIN_CHARS = 220;
 const MAX_SCENE_CHARS = 90;
-const MAX_PROMPT_CHARS = 650;
+const MAX_BEAT_CHARS = 90;
+const MAX_PROMPT_CHARS = 780;
 
 const STOP_VALUES = new Set([
   "it",
@@ -118,6 +122,17 @@ function stringList(value: unknown): string[] {
     .filter(Boolean);
 }
 
+function recentList(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => clip(clean(item), MAX_BEAT_CHARS))
+    .filter(Boolean)
+    .slice(-MAX_RECENT);
+}
+
 function pinList(value: unknown): ChatMemory["pinned"] {
   if (!Array.isArray(value)) {
     return [];
@@ -140,12 +155,18 @@ export function parseMemory(value: unknown): ChatMemory {
   if (typeof value !== "object" || value === null) {
     return EMPTY_MEMORY;
   }
-  const raw = value as { scene?: unknown; facts?: unknown; pinned?: unknown };
+  const raw = value as {
+    scene?: unknown;
+    recent?: unknown;
+    facts?: unknown;
+    pinned?: unknown;
+  };
   return {
     scene:
       typeof raw.scene === "string"
         ? clip(clean(raw.scene), MAX_SCENE_CHARS)
         : "",
+    recent: recentList(raw.recent),
     facts: stringList(raw.facts),
     pinned: pinList(raw.pinned),
   };
@@ -193,6 +214,49 @@ export function extractMemory(memory: ChatMemory, content: string): ChatMemory {
   return next;
 }
 
+/**
+ * One short line from a reply. This is a free rolling recap, not a model
+ * summary, so it adds no latency to the reply path.
+ */
+export function summarizeBeat(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (!flat) {
+    return "";
+  }
+  const first = flat.split(/(?<=[.!?])\s+/)[0] ?? flat;
+  return clip(first, MAX_BEAT_CHARS);
+}
+
+export function addRecentBeat(memory: ChatMemory, beat: string): ChatMemory {
+  const value = clip(clean(beat), MAX_BEAT_CHARS);
+  if (!value) {
+    return memory;
+  }
+  const next = memory.recent.filter(
+    (item) => item.toLowerCase() !== value.toLowerCase(),
+  );
+  next.push(value);
+  return { ...memory, recent: next.slice(-MAX_RECENT) };
+}
+
+/** A retry rewrites the newest reply, so its recap line should change too. */
+export function replaceRecentBeat(
+  memory: ChatMemory,
+  beat: string,
+): ChatMemory {
+  const value = clip(clean(beat), MAX_BEAT_CHARS);
+  if (!value) {
+    return memory;
+  }
+  if (memory.recent.length === 0) {
+    return addRecentBeat(memory, value);
+  }
+  return {
+    ...memory,
+    recent: [...memory.recent.slice(0, -1), value],
+  };
+}
+
 export function togglePinned(
   memory: ChatMemory,
   message: { id: string; content: string },
@@ -236,12 +300,29 @@ export function forgetFact(memory: ChatMemory, fact: string): ChatMemory {
   };
 }
 
+/** The changing part. It rides on the newest user turn so the system prompt cache stays valid. */
+export function formatRecentBeats(memory: ChatMemory): string {
+  if (memory.recent.length === 0) {
+    return "";
+  }
+  return `Recent beats:\n${memory.recent
+    .map((beat) => `- ${clip(beat, MAX_BEAT_CHARS)}`)
+    .join("\n")}`;
+}
+
 /** Compact block injected into the system prompt. */
-export function formatMemory(memory: ChatMemory): string {
+export function formatMemory(
+  memory: ChatMemory,
+  { includeRecent = true }: { includeRecent?: boolean } = {},
+): string {
   const lines: string[] = [];
 
   if (memory.scene) {
     lines.push(`Scene: ${clip(memory.scene, MAX_SCENE_CHARS)}`);
+  }
+
+  if (includeRecent && memory.recent.length > 0) {
+    lines.push(formatRecentBeats(memory));
   }
 
   const pinned = memory.pinned.slice(-3);

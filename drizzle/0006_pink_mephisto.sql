@@ -1,0 +1,1 @@
+ALTER TABLE "chats" ALTER COLUMN "memory" SET DEFAULT '{"scene":"","recent":[],"facts":[],"pinned":[]}'::jsonb;

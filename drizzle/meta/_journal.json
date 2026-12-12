@@ -43,6 +43,13 @@
       "when": 1797006439148,
       "tag": "0005_clever_slyde",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797092501596,
+      "tag": "0006_pink_mephisto",
+      "breakpoints": true
     }
   ]
 }

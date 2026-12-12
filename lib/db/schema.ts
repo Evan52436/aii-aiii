@@ -71,7 +71,7 @@ export const chats = pgTable(
     // Small, durable facts worth keeping across the whole scene. Kept compact on
     // purpose: it replaces old history instead of growing the prompt.
     memory: jsonb("memory").$type<ChatMemory>().notNull().default(
-      sql`'{"scene":"","facts":[],"pinned":[]}'::jsonb`,
+      sql`'{"scene":"","recent":[],"facts":[],"pinned":[]}'::jsonb`,
     ),
     title: text("title").notNull().default(""),
     createdAt: timestamp("created_at", { withTimezone: true })

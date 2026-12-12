@@ -6,10 +6,13 @@ import type { CharacterDto } from "@/lib/characters";
 import { characterPronounsSchema } from "@/lib/character-schema";
 import { firstNameOf } from "@/lib/action-narration";
 import {
+  addRecentBeat,
   extractMemory,
   forgetFact,
   forgetPin,
   parseMemory,
+  replaceRecentBeat,
+  summarizeBeat,
   togglePinned,
   type ChatMemory,
 } from "@/lib/chat-memory";
@@ -408,29 +411,43 @@ export async function updateAssistantMessageForUser({
   userId: string;
   content: string;
 }): Promise<ChatMessageDto | null> {
-  const [updated] = await db
-    .update(messages)
-    .set({ content })
-    .where(
-      and(
-        eq(messages.id, messageId),
-        eq(messages.chatId, chatId),
-        eq(messages.userId, userId),
-        eq(messages.role, "assistant"),
-      ),
-    )
-    .returning();
+  return db.transaction(async (tx) => {
+    const [chatRow] = await tx
+      .select({ memory: chats.memory })
+      .from(chats)
+      .where(and(eq(chats.id, chatId), eq(chats.userId, userId)))
+      .limit(1);
 
-  if (!updated) {
-    return null;
-  }
+    const [updated] = await tx
+      .update(messages)
+      .set({ content })
+      .where(
+        and(
+          eq(messages.id, messageId),
+          eq(messages.chatId, chatId),
+          eq(messages.userId, userId),
+          eq(messages.role, "assistant"),
+        ),
+      )
+      .returning();
 
-  await db
-    .update(chats)
-    .set({ updatedAt: new Date() })
-    .where(and(eq(chats.id, chatId), eq(chats.userId, userId)));
+    if (!updated) {
+      return null;
+    }
 
-  return toMessageDto(updated);
+    await tx
+      .update(chats)
+      .set({
+        updatedAt: new Date(),
+        memory: replaceRecentBeat(
+          parseMemory(chatRow?.memory),
+          summarizeBeat(content),
+        ),
+      })
+      .where(and(eq(chats.id, chatId), eq(chats.userId, userId)));
+
+    return toMessageDto(updated);
+  });
 }
 
 /** Loads a chat's compact memory without pulling the whole transcript. */
@@ -583,7 +600,10 @@ export async function saveExchange({
       .update(chats)
       .set({
         updatedAt: new Date(),
-        memory: extractMemory(parseMemory(chatRow?.memory), userContent),
+        memory: addRecentBeat(
+          extractMemory(parseMemory(chatRow?.memory), userContent),
+          summarizeBeat(replyContent),
+        ),
       })
       .where(and(eq(chats.id, chatId), eq(chats.userId, userId)));
 

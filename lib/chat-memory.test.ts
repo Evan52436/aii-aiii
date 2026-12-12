@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   EMPTY_MEMORY,
+  addRecentBeat,
   extractMemory,
   formatMemory,
+  formatRecentBeats,
   parseMemory,
+  replaceRecentBeat,
+  summarizeBeat,
   togglePinned,
   forgetPin,
 } from "@/lib/chat-memory";
@@ -60,24 +64,81 @@ describe("extractMemory", () => {
   });
 });
 
+describe("recent beats", () => {
+  it("summarizes a reply to one short line", () => {
+    const beat = summarizeBeat(
+      "*He leans back.* Still here. But this ledger is a mess.",
+    );
+
+    expect(beat.length).toBeLessThanOrEqual(90);
+    expect(beat).toContain("Still here");
+  });
+
+  it("keeps only the newest four beats", () => {
+    let memory = EMPTY_MEMORY;
+    for (let index = 0; index < 6; index += 1) {
+      memory = addRecentBeat(memory, `Beat ${index}`);
+    }
+
+    expect(memory.recent).toEqual(["Beat 2", "Beat 3", "Beat 4", "Beat 5"]);
+  });
+
+  it("replaces the newest beat when a reply is retried", () => {
+    const memory = addRecentBeat(EMPTY_MEMORY, "First beat");
+    const retried = replaceRecentBeat(memory, "Second beat");
+
+    expect(retried.recent).toEqual(["Second beat"]);
+  });
+
+  it("reads recent beats back from stored memory", () => {
+    const memory = parseMemory({
+      scene: "At the cafe",
+      recent: ["She sets the cup down", 7],
+      facts: [],
+      pinned: [],
+    });
+
+    expect(memory.recent).toEqual(["She sets the cup down"]);
+  });
+});
+
 describe("formatMemory", () => {
-  it("puts the scene, pins, and facts into one compact block", () => {
+  it("puts the scene, recent beats, pins, and facts into one compact block", () => {
     const text = formatMemory({
       scene: "At the old library",
+      recent: ["She sets the letter on the desk"],
       facts: ["Likes: rain"],
       pinned: [{ id: "m1", text: "She keeps the blue letter in her coat." }],
     });
 
     expect(text).toContain("Scene: At the old library");
+    expect(text).toContain("Recent beats:");
+    expect(text).toContain("She sets the letter on the desk");
     expect(text).toContain("Pinned details:");
     expect(text).toContain("She keeps the blue letter in her coat.");
     expect(text).toContain("Facts:");
     expect(text).toContain("Likes: rain");
   });
 
+  it("keeps recent beats out of the cached system block", () => {
+    const memory = {
+      scene: "At the old library",
+      recent: ["She sets the letter down"],
+      facts: [],
+      pinned: [],
+    };
+
+    expect(formatMemory(memory, { includeRecent: false })).not.toContain(
+      "Recent beats:",
+    );
+    expect(formatRecentBeats(memory)).toContain("Recent beats:");
+    expect(formatRecentBeats(memory)).toContain("She sets the letter down");
+  });
+
   it("caps a long memory block", () => {
     const text = formatMemory({
       scene: "At the old library",
+      recent: Array.from({ length: 4 }, (_, index) => `Beat ${index}`),
       facts: Array.from({ length: 8 }, (_, index) => `Fact ${index}`),
       pinned: Array.from({ length: 4 }, (_, index) => ({
         id: `m${index}`,
@@ -85,7 +146,7 @@ describe("formatMemory", () => {
       })),
     });
 
-    expect(text.length).toBeLessThanOrEqual(650);
+    expect(text.length).toBeLessThanOrEqual(780);
   });
 });
 
