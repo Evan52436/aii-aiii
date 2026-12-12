@@ -300,6 +300,21 @@ export function forgetFact(memory: ChatMemory, fact: string): ChatMemory {
   };
 }
 
+/** Drops the recap line that was built from a message being deleted. */
+export function forgetRecentBeat(
+  memory: ChatMemory,
+  content: string,
+): ChatMemory {
+  const beat = clip(clean(summarizeBeat(content)), MAX_BEAT_CHARS);
+  if (!beat) {
+    return memory;
+  }
+  return {
+    ...memory,
+    recent: memory.recent.filter((item) => item !== beat),
+  };
+}
+
 /** The changing part. It rides on the newest user turn so the system prompt cache stays valid. */
 export function formatRecentBeats(memory: ChatMemory): string {
   if (memory.recent.length === 0) {

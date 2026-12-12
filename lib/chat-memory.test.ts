@@ -9,6 +9,7 @@ import {
   parseMemory,
   replaceRecentBeat,
   summarizeBeat,
+  forgetRecentBeat,
   togglePinned,
   forgetPin,
 } from "@/lib/chat-memory";
@@ -88,6 +89,18 @@ describe("recent beats", () => {
     const retried = replaceRecentBeat(memory, "Second beat");
 
     expect(retried.recent).toEqual(["Second beat"]);
+  });
+
+  it("forgets the recap line when its message is deleted", () => {
+    const reply = "*He leans back.* Still here. But this ledger is a mess.";
+    const memory = addRecentBeat(
+      addRecentBeat(EMPTY_MEMORY, "First beat"),
+      summarizeBeat(reply),
+    );
+
+    const next = forgetRecentBeat(memory, reply);
+
+    expect(next.recent).toEqual(["First beat"]);
   });
 
   it("reads recent beats back from stored memory", () => {

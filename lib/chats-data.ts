@@ -10,6 +10,7 @@ import {
   extractMemory,
   forgetFact,
   forgetPin,
+  forgetRecentBeat,
   parseMemory,
   replaceRecentBeat,
   summarizeBeat,
@@ -374,26 +375,29 @@ export async function deleteMessageForUser({
           eq(messages.userId, userId),
         ),
       )
-      .returning({ id: messages.id });
+      .returning({ id: messages.id, content: messages.content });
 
     if (!deleted) {
       return false;
     }
 
-    // A deleted message should not keep coming back through a pinned memory.
+    // A deleted message should not keep coming back through memory, either as
+    // a pinned detail or as a recent beat.
     const [chatRow] = await tx
       .select({ memory: chats.memory })
       .from(chats)
       .where(and(eq(chats.id, chatId), eq(chats.userId, userId)))
       .limit(1);
 
-    const memory = parseMemory(chatRow?.memory);
-    if (memory.pinned.some((item) => item.id === messageId)) {
-      await tx
-        .update(chats)
-        .set({ memory: forgetPin(memory, messageId) })
-        .where(and(eq(chats.id, chatId), eq(chats.userId, userId)));
-    }
+    const memory = forgetRecentBeat(
+      forgetPin(parseMemory(chatRow?.memory), messageId),
+      deleted.content,
+    );
+
+    await tx
+      .update(chats)
+      .set({ memory })
+      .where(and(eq(chats.id, chatId), eq(chats.userId, userId)));
 
     return true;
   });
