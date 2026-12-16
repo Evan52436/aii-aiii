@@ -48,10 +48,10 @@ describe("buildSystemPrompt", () => {
       userPersona: "A cartographer who distrusts maps.",
     });
 
-    expect(prompt.indexOf("Stay in the scene:")).toBeGreaterThan(
+    expect(prompt.indexOf("Pace it:")).toBeGreaterThan(
       prompt.indexOf("About Ada:"),
     );
-    expect(prompt.indexOf("Stay in the scene:")).toBeGreaterThan(
+    expect(prompt.indexOf("Pace it:")).toBeGreaterThan(
       prompt.indexOf("Example dialogue"),
     );
   });
@@ -86,7 +86,7 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("What you remember from earlier");
     expect(prompt).toContain("Scene: At the old library");
     expect(prompt.indexOf("What you remember")).toBeLessThan(
-      prompt.indexOf("Stay in the scene:"),
+      prompt.indexOf("Pace it:"),
     );
   });
 
@@ -116,7 +116,7 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("Example dialogue");
     expect(prompt).toContain('Line 0,');
     expect(prompt).not.toContain("Line 59,");
-    expect(prompt.length).toBeLessThan(longExample.length);
+    expect(prompt.length).toBeLessThan(longExample.length + 2_000);
   });
 });
 

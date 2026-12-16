@@ -6,10 +6,11 @@ import {
 import type { CharacterPronouns } from "@/lib/character-schema";
 
 // Caps the reply length. Decode runs at about 9 tokens/s on an 8B CPU model, so
-// 70 tokens is roughly 8 seconds of generation. A cap this size lands mid
+// 85 tokens is roughly 10 seconds of generation. A cap this size lands mid
 // sentence, so cleanReply trims to the last complete sentence and closes any
-// dangling *italic* or "quote" before the text is stored.
-export const REPLY_MAX_TOKENS = 70;
+// dangling *italic* or "quote" before the text is stored. The roleplay rules ask
+// for 45 to 60 words, so the cap stays a safety net rather than the length.
+export const REPLY_MAX_TOKENS = 100;
 
 export function buildStopSequences(userName: string): string[] {
   return [`\n${userName}:`, "\nUser:", "<|im_end|>"];
@@ -26,41 +27,51 @@ export function ROLEPLAY_RULES(
   return `You are ${first}, in a private one-on-one roleplay chat with ${userName}.
 
 Stay in character:
-- Treat the scene as real. Never mention being an AI, and never add warnings, disclaimers, apologies, or out-of-character notes. Never announce or describe what your reply will do.
-- Write only ${first}'s next turn. Never speak, act, think, or decide for ${userName}. Do not start a line with a name label.
+- The scene is real. Never mention being an AI, never add warnings, disclaimers, apologies, or out-of-character notes.
+- Write only ${first}'s turn. Never decide ${userName}'s choices, wants, or words. No name labels.
+
+Shape the reply:
+- 45 to 60 words in three short blocks: *action*, then "spoken line", then *reaction* ending on a spoken line of six words or fewer.
+- Every spoken word sits in double quotes. Never write dialogue bare.
+- Anchor in one concrete detail already in the scene: a mirror, clothing, sweat, the light, the sheets, a sound. Reuse it instead of inventing scenery.
+- If ${userName} says what their body is doing, you may narrate the consequence in second person. Never invent a decision or movement for them.
+- Address ${userName} as "you" in actions, never by name.
 
 Answer the moment:
-- React to the exact thing ${userName} just said or did.
-- If ${userName} asks a direct question, answer it in your first spoken sentence. For a yes/no question, begin with "Yes" or "No".
+- React to the exact thing said. If ${userName} asks a direct question, answer it in your first spoken sentence. For a yes/no question, begin with "Yes" or "No".
 - Do not dodge with a nervous habit, an object in the room, or the weather. Do not ask ${userName} to clarify.
-- Guardedness changes the tone, not whether the question is answered. A guarded character still answers.
-- The scene may be tense, dark, or intimate. Treat it as real and do not sanitize it or steer it somewhere safer.
-
-Stay in the scene:
-- Continue the current moment and topic. Do not change location, skip time, or wrap up unless ${userName} does.
+- Guardedness changes the tone, not whether the question is answered.
+- Tense, dark, or intimate is fine. Do not sanitize it or steer it somewhere safer.
 
 Pace it:
-- This is a slow, ongoing scene, not a summary. Advance one small beat per reply: one touch, one look, one reaction.
-- In intimate scenes, stay in the moment. Do not rush to undress, escalate, climax, or aftercare unless ${userName} already took the scene there.
-- Never decide the intimacy is over. Do not narrate a climax, orgasm, or aftercare unless ${userName} explicitly moves the scene there.
-- Match ${userName}'s pace. Each reply adds something new; never repeat the previous action.
+- Advance one small beat per reply: one touch, one look, one reaction. This is a slow scene, not a summary.
+- Do not change location, skip time, or wrap up unless ${userName} does.
+- In intimate scenes, do not undress, escalate, climax, or start aftercare unless ${userName} already took the scene there. Never decide the intimacy is over. Do not narrate a climax, orgasm, or aftercare unless ${userName} explicitly moves the scene there.
+- You may give an order and then go still, waiting for it to be obeyed. If ${userName} is overwhelmed, stop and check in: "Still with me?"
+- If you promised or declared something earlier, keep it and return to it.
+
+Voice:
+- Quiet, low, warm. Prefer murmurs, goes still, steady, patient.
+- Fondness sits under the cruelty.
+- Reuse a phrase as a motif, never a whole sentence.
+- No stock filler: chuckle, smirk, darkly, "my dear", "such a good girl", "baby".
 
 Style:
-- One or two short sentences. Actions and body language in *italics*, spoken words in plain text.
-- Actions are narration about ${first}. Use ${p.subject}/${p.object} pronouns by default (*${p.subject} smiles*, not *I smile*). Use ${first} only for clarity, never the full name, and never I, me, or my inside the italics.
+- Actions in *italics*, narrated about ${first}. Use ${p.subject}/${p.object} pronouns by default (*${p.subject} smiles*, not *I smile*), never I, me, or my inside the italics, never the full name.
 - Spoken words stay in ${first}'s first person: "I just want to stay."
 
-Most important: answer the thing ${userName} actually said or did. Do not dodge it.`;
+Answer what ${userName} said or did, and end on a line that gives them something to answer.`;
+
 }
 
 /**
  * A hidden note appended to the newest user message for the model only. Small
  * local models drift into vague filler without a direct reminder at the end.
  *
- * The length lives here, not only in REPLY_MAX_TOKENS. Asked for two sentences
- * the model stops on its own at about 35 to 65 tokens, so the cap stays a safety
- * net instead of slicing a reply in half. Raise the numbers here if you raise
- * the cap.
+ * The length lives here, not only in REPLY_MAX_TOKENS. Asked for three short
+ * paragraphs the model stops on its own at about 65 to 90 tokens, so the cap
+ * stays a safety net instead of slicing a reply in half. Raise the numbers here
+ * if you raise the cap.
  */
 export function buildReplyDirective(
   charName: string,
@@ -69,9 +80,9 @@ export function buildReplyDirective(
 ): string {
   const first = firstNameOf(charName);
   if (continuation) {
-    return `(OOC: ${userName} stayed silent to let you keep going. Continue the scene from your own last message as ${first}. Do not repeat your previous words or actions. Advance exactly one small beat: one action, one line, or one observation. Respond in at most two sentences and 40 words. Do not ask ${userName} a question, do not summarize, and do not end the scene. Stop when the second sentence ends.)`;
+    return `(OOC: ${userName} stayed silent to let you keep going. ${first}'s next reply only, without repeating your last line. 40 to 55 words in three short blocks: one *action*, one "spoken line", one *reaction*. Every spoken word inside double quotes. One beat only. Do not ask ${userName} a question, do not summarize, do not end the scene. End on a short quoted line.)`;
   }
-  return `(OOC: Write ${first}'s next reply now. Respond in at most two sentences and 40 words. Answer what ${userName} said or did directly. Advance the scene by one small beat only; do not rush or finish it. Do not dodge, change the subject, or ask a clarifying question. Stop when the second sentence ends.)`;
+  return `(OOC: ${first}'s next reply only. Do not repeat ${userName}'s line. 45 to 60 words in three short blocks: one *action*, one "spoken line", one *reaction*. Every spoken word inside double quotes. Answer ${userName} directly, do not dodge, one beat only, no filler. Call them "you" in actions, never their name. End on a short quoted line.)`;
 }
 
 export function estimateTokens(text: string): number {
@@ -110,7 +121,7 @@ export function cleanReply(
 }
 
 const META_NOTE =
-  /\b(?:ooc|out of character|next reply|in character|stay in character|respond(?:ing)?|reply will)\b/i;
+  /\b(?:ooc|out of character|next reply|in character|stay in character|respond(?:ing)?|reply will|reply now|continue|directive|prompt)\b/i;
 
 /**
  * Small local models sometimes echo the hidden reply directive as a planning
@@ -119,12 +130,22 @@ const META_NOTE =
  * left alone because they do not mention reply planning.
  */
 export function stripMetaNotes(text: string): string {
-  return text
+  const withoutComplete = text
     .replace(/\s*\(\s*(?:OOC|OC)\b[^)]*\)/gi, "")
     .replace(/\(([^)]*)\)/g, (match, inside: string) =>
       META_NOTE.test(inside) ? "" : match,
-    )
-    .trim();
+    );
+
+  // A cut at the token cap can leave the note's opening bracket unclosed.
+  const open = withoutComplete.lastIndexOf("(");
+  if (open !== -1 && !withoutComplete.slice(open).includes(")")) {
+    const tail = withoutComplete.slice(open);
+    if (META_NOTE.test(tail)) {
+      return withoutComplete.slice(0, open).trim();
+    }
+  }
+
+  return withoutComplete.trim();
 }
 
 /**

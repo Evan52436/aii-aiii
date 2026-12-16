@@ -101,6 +101,15 @@ describe("cleanReply", () => {
     ).toBe("*She smiles.*");
   });
 
+  it("removes a planning note the token cap left unclosed", () => {
+    expect(
+      cleanReply(
+        '*She smiles.*\n\n(EOC: Continue Mara\'s reply now.',
+        "Mara",
+      ),
+    ).toBe("*She smiles.*");
+  });
+
   it("removes a planning note after the reply", () => {
     expect(
       cleanReply(
@@ -157,7 +166,7 @@ describe("ROLEPLAY_RULES", () => {
       "If Ada asks a direct question, answer it in your first spoken sentence.",
     );
     expect(rules).toContain("Guardedness changes the tone");
-    expect(rules).toContain("do not sanitize it");
+    expect(rules).toContain("Do not sanitize it");
   });
 
   it("uses the first name and the character's pronouns in actions", () => {
@@ -180,17 +189,44 @@ describe("ROLEPLAY_RULES", () => {
       "Do not narrate a climax, orgasm, or aftercare unless Ada explicitly moves the scene there.",
     );
   });
+
+  it("asks for the short blocks and the closing line", () => {
+    const rules = ROLEPLAY_RULES("Mara", "Ada");
+
+    expect(rules).toContain("Shape the reply:");
+    expect(rules).toContain("45 to 60 words in three short blocks");
+    expect(rules).toContain("ending on a spoken line of six words or fewer");
+    expect(rules).toContain("Anchor in one concrete detail already in the scene");
+    expect(rules).toContain("Never write dialogue bare");
+  });
+
+  it("allows narrating the consequence of what the user already stated", () => {
+    const rules = ROLEPLAY_RULES("Mara", "Ada");
+
+    expect(rules).toContain("you may narrate the consequence in second person");
+    expect(rules).toContain("Never invent a decision or movement");
+    expect(rules).toContain('Address Ada as "you" in actions, never by name.');
+  });
+
+  it("lets the character command and wait, and bans stock filler", () => {
+    const rules = ROLEPLAY_RULES("Mara", "Ada");
+
+    expect(rules).toContain("go still, waiting for it to be obeyed");
+    expect(rules).toContain("No stock filler");
+  });
 });
 
 describe("buildReplyDirective", () => {
   it("asks for a direct answer", () => {
     const directive = buildReplyDirective("Mara", "Ada");
 
-    expect(directive).toContain("Write Mara's next reply now.");
-    expect(directive).toContain("Answer what Ada said or did directly.");
-    expect(directive).toContain("Advance the scene by one small beat only");
-    expect(directive).toContain("at most two sentences and 40 words");
-    expect(directive).toContain("Do not dodge");
+    expect(directive).toContain("Mara's next reply only.");
+    expect(directive).toContain("Do not repeat Ada's line.");
+    expect(directive).toContain("Answer Ada directly, do not dodge");
+    expect(directive).toContain('Call them "you" in actions');
+    expect(directive).toContain("45 to 60 words");
+    expect(directive).toContain("Every spoken word inside double quotes");
+    expect(directive).toContain("End on a short quoted line");
   });
 
   it("turns a blank message into a continuation, not an answer", () => {
@@ -199,8 +235,8 @@ describe("buildReplyDirective", () => {
     });
 
     expect(directive).toContain("Ada stayed silent");
-    expect(directive).toContain("Continue the scene from your own last message");
-    expect(directive).toContain("Do not repeat your previous words or actions");
-    expect(directive).not.toContain("Answer what Ada said or did directly");
+    expect(directive).toContain("Mara's next reply only");
+    expect(directive).toContain("without repeating your last line");
+    expect(directive).not.toContain("Answer Ada directly");
   });
 });
