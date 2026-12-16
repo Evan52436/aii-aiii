@@ -12,7 +12,6 @@ import {
   forgetPin,
   forgetRecentBeat,
   parseMemory,
-  replaceRecentBeat,
   summarizeBeat,
   togglePinned,
   type ChatMemory,
@@ -416,12 +415,6 @@ export async function updateAssistantMessageForUser({
   content: string;
 }): Promise<ChatMessageDto | null> {
   return db.transaction(async (tx) => {
-    const [chatRow] = await tx
-      .select({ memory: chats.memory })
-      .from(chats)
-      .where(and(eq(chats.id, chatId), eq(chats.userId, userId)))
-      .limit(1);
-
     const [updated] = await tx
       .update(messages)
       .set({ content })
@@ -441,13 +434,7 @@ export async function updateAssistantMessageForUser({
 
     await tx
       .update(chats)
-      .set({
-        updatedAt: new Date(),
-        memory: replaceRecentBeat(
-          parseMemory(chatRow?.memory),
-          summarizeBeat(content),
-        ),
-      })
+      .set({ updatedAt: new Date() })
       .where(and(eq(chats.id, chatId), eq(chats.userId, userId)));
 
     return toMessageDto(updated);
@@ -606,7 +593,7 @@ export async function saveExchange({
         updatedAt: new Date(),
         memory: addRecentBeat(
           extractMemory(parseMemory(chatRow?.memory), userContent),
-          summarizeBeat(replyContent),
+          summarizeBeat(userContent),
         ),
       })
       .where(and(eq(chats.id, chatId), eq(chats.userId, userId)));

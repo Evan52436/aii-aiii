@@ -123,7 +123,7 @@ Environment variable changes require a new deployment.
 | `LLM_BASE_URL` | OpenAI-compatible base URL including `/v1` |
 | `LLM_API_KEY` | The local server's API key |
 | `LLM_MODEL` | Model name sent to `/chat/completions` |
-| `CONTEXT_BUDGET` | Prompt token budget, default `1200`. Must stay below the model server's `-c` and small enough to prefill inside the request timeout |
+| `CONTEXT_BUDGET` | Prompt token budget, default `2400`. The roleplay rules take about 1,400 tokens on their own, so a much smaller budget leaves no room for history. Must stay below the model server's `-c` and small enough to prefill inside the request timeout |
 | `LLM_TIMEOUT_MS` | Model request timeout, default `55000`. Raise it when self-hosting |
 
 The LLM variables are required for chat. If `LLM_BASE_URL` is missing, the chat
@@ -285,8 +285,9 @@ llama-server \
   tokens/s, and the chat route has a 55 s LLM timeout inside a 60 s Vercel
   function. That caps the entire prompt near 1,800 tokens before the reply even
   starts. A 2,000-token prompt measured 62 s of prefill and was killed
-  mid-request. This is why `CONTEXT_BUDGET` defaults to `1200`, and why example
-  dialogue is clipped to about 600 characters.
+  mid-request. A hosted deployment on a 60 s cap should keep `CONTEXT_BUDGET`
+  near `1200`; the self-hosted default is `2400`, because the rules alone take
+  about 1,400 tokens and a smaller budget leaves no history at all.
 - Prefill is only paid once per prompt prefix. llama-server keeps the KV cache
   between turns and even after a client timeout, so a warm chat only processes
   the new messages. The slow case is the first message after a server restart,

@@ -253,6 +253,15 @@ describe("ROLEPLAY_RULES", () => {
     expect(rules).toContain("Never undo what Ada set up");
   });
 
+  it("opens on the newest message and forbids reusing old lines", () => {
+    const rules = ROLEPLAY_RULES("Mara", "Ada");
+
+    expect(rules).toContain("Open on something specific in Ada's newest message");
+    expect(rules).toContain(
+      "Never reuse a sentence you have already written in this chat",
+    );
+  });
+
   it("allows a short scene line when the situation changed", () => {
     const rules = ROLEPLAY_RULES("Mara", "Ada");
 
@@ -275,6 +284,12 @@ describe("buildReplyDirective", () => {
     expect(directive).toContain("Mara's next reply only.");
     expect(directive).toContain("Follow Ada:");
     expect(directive).toContain("answer a direct question at once");
+    expect(directive).toContain(
+      "Open on one specific thing in Ada's newest message",
+    );
+    expect(directive).toContain(
+      "Never reuse a sentence you wrote earlier in this chat",
+    );
     expect(directive).toContain('Call them "you", never their name');
     expect(directive).toContain("45 to 60 words");
     expect(directive).toContain("All speech in double quotes");

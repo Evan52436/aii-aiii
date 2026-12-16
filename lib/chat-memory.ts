@@ -215,16 +215,35 @@ export function extractMemory(memory: ChatMemory, content: string): ChatMemory {
 }
 
 /**
- * One short line from a reply. This is a free rolling recap, not a model
- * summary, so it adds no latency to the reply path.
+ * One short line from a message. This is a free rolling recap, not a model
+ * summary, so it adds no latency to the reply path. It is built from the user's
+ * turns, not the reply, because a recap of the character's own openers made the
+ * model copy its last three openings and loop.
  */
 export function summarizeBeat(text: string): string {
-  const flat = text.replace(/\s+/g, " ").trim();
+  const flat = text.replace(/\*+/g, " ").replace(/\s+/g, " ").trim();
   if (!flat) {
     return "";
   }
-  const first = flat.split(/(?<=[.!?])\s+/)[0] ?? flat;
-  return clip(first, MAX_BEAT_CHARS);
+  const sentences = flat
+    .split(/(?<=[.!?…])\s+/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+  const best = sentences.reduce(
+    (longest, sentence) =>
+      wordCount(sentence) > wordCount(longest) ? sentence : longest,
+    sentences[0] ?? flat,
+  );
+  // "*struggles*" carries no information for continuity. Only keep a beat that
+  // actually says what the user did or changed.
+  if (wordCount(best) < 4) {
+    return "";
+  }
+  return clip(best, MAX_BEAT_CHARS);
+}
+
+function wordCount(value: string) {
+  return value.split(/\s+/).filter(Boolean).length;
 }
 
 export function addRecentBeat(memory: ChatMemory, beat: string): ChatMemory {
@@ -237,24 +256,6 @@ export function addRecentBeat(memory: ChatMemory, beat: string): ChatMemory {
   );
   next.push(value);
   return { ...memory, recent: next.slice(-MAX_RECENT) };
-}
-
-/** A retry rewrites the newest reply, so its recap line should change too. */
-export function replaceRecentBeat(
-  memory: ChatMemory,
-  beat: string,
-): ChatMemory {
-  const value = clip(clean(beat), MAX_BEAT_CHARS);
-  if (!value) {
-    return memory;
-  }
-  if (memory.recent.length === 0) {
-    return addRecentBeat(memory, value);
-  }
-  return {
-    ...memory,
-    recent: [...memory.recent.slice(0, -1), value],
-  };
 }
 
 export function togglePinned(
@@ -320,7 +321,7 @@ export function formatRecentBeats(memory: ChatMemory): string {
   if (memory.recent.length === 0) {
     return "";
   }
-  return `Recent beats (continue from these, do not repeat them):\n${memory.recent
+  return `Recent beats (what the user already did, already true. Pick up from the last one, never replay them):\n${memory.recent
     .map((beat) => `- ${clip(beat, MAX_BEAT_CHARS)}`)
     .join("\n")}`;
 }

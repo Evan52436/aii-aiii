@@ -775,7 +775,7 @@ export function ChatView({
         open={memoryOpen}
         onClose={() => setMemoryOpen(false)}
         title="What this chat remembers"
-        description="A short summary rides along with every reply, so older details do not slow the model down."
+        description="A recap of what you have already done rides along with every reply, so older turns survive when the history is trimmed."
       >
         <div className="space-y-4 text-sm leading-6 text-neutral-300">
           <div>
@@ -793,7 +793,7 @@ export function ChatView({
             </p>
             {memory.recent.length === 0 ? (
               <p className="mt-1 text-neutral-400">
-                A short recap appears as the scene moves.
+                A short recap of your actions appears as the scene moves.
               </p>
             ) : (
               <ul className="mt-1 space-y-1.5">

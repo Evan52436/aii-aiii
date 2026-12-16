@@ -7,7 +7,6 @@ import {
   formatMemory,
   formatRecentBeats,
   parseMemory,
-  replaceRecentBeat,
   summarizeBeat,
   forgetRecentBeat,
   togglePinned,
@@ -66,13 +65,19 @@ describe("extractMemory", () => {
 });
 
 describe("recent beats", () => {
-  it("summarizes a reply to one short line", () => {
+  it("summarizes a user turn to its most informative line", () => {
     const beat = summarizeBeat(
-      "*He leans back.* Still here. But this ledger is a mess.",
+      "*struggles. trying to escape, the cuffs rattling against the headboard*",
     );
 
     expect(beat.length).toBeLessThanOrEqual(90);
-    expect(beat).toContain("Still here");
+    expect(beat).toContain("cuffs rattling against the headboard");
+    expect(beat).not.toContain("*");
+  });
+
+  it("skips a fragment that carries no continuity", () => {
+    expect(summarizeBeat("*flushes*")).toBe("");
+    expect(summarizeBeat("nghh...")).toBe("");
   });
 
   it("keeps only the newest three beats", () => {
@@ -82,13 +87,6 @@ describe("recent beats", () => {
     }
 
     expect(memory.recent).toEqual(["Beat 3", "Beat 4", "Beat 5"]);
-  });
-
-  it("replaces the newest beat when a reply is retried", () => {
-    const memory = addRecentBeat(EMPTY_MEMORY, "First beat");
-    const retried = replaceRecentBeat(memory, "Second beat");
-
-    expect(retried.recent).toEqual(["Second beat"]);
   });
 
   it("forgets the recap line when its message is deleted", () => {

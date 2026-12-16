@@ -8,12 +8,12 @@ import type { CharacterPronouns } from "@/lib/character-schema";
 // Keep this well under the server's `-c` context. A prompt longer than the
 // server context is rejected with HTTP 400 rather than truncated.
 //
-// The tighter limit is prefill speed: an 8B model on this CPU processes prompt
-// tokens at about 33 tokens/s, and Vercel kills the route at 60s. That caps the
-// whole prompt near 1,900 tokens even when nothing else is running, so stay far
-// below it. Lower budgets also keep decode fast, since attention slows as
-// context grows.
-export const DEFAULT_CONTEXT_BUDGET = 1200;
+// The roleplay rules and the example dialogue take about 1,400 tokens on their
+// own. A budget at or below that leaves no room for history, and the model then
+// answers from the recap alone. The default keeps roughly six turns of history.
+// A hosted deployment with a 60s request cap should lower this, since an 8B on
+// CPU prefills at about 33 tokens/s.
+export const DEFAULT_CONTEXT_BUDGET = 2400;
 
 export type PromptCharacter = {
   name: string;
