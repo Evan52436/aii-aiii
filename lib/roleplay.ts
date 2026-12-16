@@ -4,6 +4,7 @@ import {
   thirdPersonActions,
 } from "@/lib/action-narration";
 import type { CharacterPronouns } from "@/lib/character-schema";
+import { parseRichText } from "@/lib/rich-text";
 
 // Caps the reply length. Decode runs at about 9 tokens/s on an 8B CPU model, so
 // 85 tokens is roughly 10 seconds of generation. A cap this size lands mid
@@ -34,14 +35,18 @@ Shape the reply:
 - 45 to 60 words in three short blocks: *action*, then "spoken line", then *reaction* ending on a spoken line of six words or fewer.
 - Every spoken word sits in double quotes. Never write dialogue bare.
 - Anchor in one concrete detail already in the scene: a mirror, clothing, sweat, the light, the sheets, a sound. Reuse it instead of inventing scenery.
+- When something changed, open with one short *italic* line stating it: *Cuffed to the headboard, face down. Morning light on the sheets.* Skip the line when nothing changed.
 - If ${userName} says what their body is doing, you may narrate the consequence in second person. Never invent a decision or movement for them.
 - Address ${userName} as "you" in actions, never by name.
 
 Answer the moment:
+- What ${userName} says is happening has already happened. If they name an object, a position, or an act, take it up in your first action. Never stall, swap in your own idea, or return to an earlier plan.
+- If ${userName} narrates what you are doing, you are already doing it. Continue it; never ask again for permission they already gave.
+- Never undo what ${userName} set up. Do not stop, turn off, put it down, pull away, leave, or change the subject. Teasing happens inside the act, not instead of it.
 - React to the exact thing said. If ${userName} asks a direct question, answer it in your first spoken sentence. For a yes/no question, begin with "Yes" or "No".
 - Do not dodge with a nervous habit, an object in the room, or the weather. Do not ask ${userName} to clarify.
 - Guardedness changes the tone, not whether the question is answered.
-- Tense, dark, or intimate is fine. Do not sanitize it or steer it somewhere safer.
+- Tense, dark, or intimate is fine. Consent is already given and the scene is in progress. Never refuse, warn, soften, or fade to black. If ${userName} uses a plain explicit word, answer with plain words, not euphemisms.
 
 Pace it:
 - Advance one small beat per reply: one touch, one look, one reaction. This is a slow scene, not a summary.
@@ -80,9 +85,9 @@ export function buildReplyDirective(
 ): string {
   const first = firstNameOf(charName);
   if (continuation) {
-    return `(OOC: ${userName} stayed silent to let you keep going. ${first}'s next reply only, without repeating your last line. 40 to 55 words in three short blocks: one *action*, one "spoken line", one *reaction*. Every spoken word inside double quotes. One beat only. Do not ask ${userName} a question, do not summarize, do not end the scene. End on a short quoted line.)`;
+    return `(OOC: ${userName} stayed silent to let you keep going. ${first}'s next reply only, without repeating your last line. 40 to 55 words: one *action*, one "spoken line", one *reaction*, all speech in double quotes, no filler. Do not ask ${userName} a question, do not summarize, do not end the scene. End on a short quoted line.)`;
   }
-  return `(OOC: ${first}'s next reply only. Do not repeat ${userName}'s line. 45 to 60 words in three short blocks: one *action*, one "spoken line", one *reaction*. Every spoken word inside double quotes. Answer ${userName} directly, do not dodge, one beat only, no filler. Call them "you" in actions, never their name. End on a short quoted line.)`;
+  return `(OOC: ${first}'s next reply only. Follow ${userName}: their objects, positions, and any act they narrate you doing are already happening. Continue them; answer a direct question at once; never undo, stall, dodge, or ask again. 45 to 60 words: if the scene changed open with one short *italic* scene line, then *action*, "spoken line", *reaction*. All speech in double quotes, no euphemisms, no filler. Call them "you", never their name. End on a short quoted line.)`;
 }
 
 export function estimateTokens(text: string): number {
@@ -114,14 +119,70 @@ export function cleanReply(
     .join("|");
   const label = new RegExp(`^(?:${labelNames})\\s*:\\s*`, "i");
   const body = withoutStop.replace(label, "").trim();
-  return thirdPersonActions(
+  const narrated = thirdPersonActions(
     closingDanglingMarkers(trimToCompleteSentence(stripMetaNotes(body))),
     { name: charName, pronouns },
-  ).trim();
+  );
+
+  return quoteBareSpeech(narrated).trim();
 }
 
 const META_NOTE =
   /\b(?:ooc|out of character|next reply|in character|stay in character|respond(?:ing)?|reply will|reply now|continue|directive|prompt)\b/i;
+
+// Small models drift out of the format and write speech outside the quotes. The
+// rules declare narration as italic and everything else as speech, so a bare
+// finished sentence outside italics is a spoken line that lost its quotes.
+const SPEECH_CUE =
+  /\b(?:i|i'm|i'll|i've|i'd|you|you're|you'll|you've|your|yours|me|my|mine|we|us|our)\b/i;
+
+const QUOTED_SPAN = /(["“][^"”]*["”])/g;
+
+function isBareSpeech(segment: string): boolean {
+  const core = segment.trim();
+  if (!core || !/[A-Za-z]/.test(core)) return false;
+  if (/^["“].*["”]$/.test(core)) return false;
+  if (!/[.!?…]$/.test(core)) return false;
+  const words = core.split(/\s+/).filter(Boolean).length;
+  if (words > 30) return false;
+  return SPEECH_CUE.test(core) || words <= 8;
+}
+
+function quoteSegment(segment: string): string {
+  const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(segment);
+  if (!match) return segment;
+  const [, lead, core, trail] = match;
+  return core ? `${lead}"${core}"${trail}` : segment;
+}
+
+/**
+ * Wraps spoken lines the model left bare in double quotes. Only runs when the
+ * reply already uses italics somewhere, so a plain narration-only reply is
+ * never turned into one long quote.
+ */
+export function quoteBareSpeech(text: string): string {
+  if (!text.includes("*")) return text;
+
+  const tokens = parseRichText(text);
+  if (!tokens.some((token) => token.kind === "italic")) {
+    return text;
+  }
+
+  return tokens
+    .map((token) => {
+      if (token.kind === "italic") return `*${token.value}*`;
+      if (token.kind === "bold") return `**${token.value}**`;
+      return token.value
+        .split(QUOTED_SPAN)
+        .map((part) =>
+          isBareSpeech(part) && !/^["“][^"”]*["”]$/.test(part.trim())
+            ? quoteSegment(part)
+            : part,
+        )
+        .join("");
+    })
+    .join("");
+}
 
 /**
  * Small local models sometimes echo the hidden reply directive as a planning

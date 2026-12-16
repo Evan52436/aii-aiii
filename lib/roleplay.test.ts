@@ -4,6 +4,7 @@ import {
   buildReplyDirective,
   buildStopSequences,
   cleanReply,
+  quoteBareSpeech,
   ROLEPLAY_RULES,
   trimToCompleteSentence,
 } from "./roleplay";
@@ -147,6 +148,38 @@ describe("cleanReply", () => {
   });
 });
 
+describe("quoteBareSpeech", () => {
+  it("quotes a spoken line the model left bare", () => {
+    expect(
+      quoteBareSpeech(
+        '*Cuffs jingle as he secures them.* There. Can\'t run now. *His fingers brush your wrist.* "Whatever you want."',
+      ),
+    ).toBe(
+      '*Cuffs jingle as he secures them.* "There. Can\'t run now." *His fingers brush your wrist.* "Whatever you want."',
+    );
+  });
+
+  it("leaves speech and narration that already follow the format alone", () => {
+    const clean = '*He goes still.* "Say it again." *His thumb finds your wrist.*';
+    expect(quoteBareSpeech(clean)).toBe(clean);
+  });
+
+  it("leaves a narration-only reply untouched", () => {
+    expect(quoteBareSpeech("She waves. She turns away.")).toBe(
+      "She waves. She turns away.",
+    );
+    expect(quoteBareSpeech("*She waves. She turns away.*")).toBe(
+      "*She waves. She turns away.*",
+    );
+  });
+
+  it("does not quote a trailing connector", () => {
+    expect(quoteBareSpeech("*She smiles.* and then *she turns away.*")).toBe(
+      "*She smiles.* and then *she turns away.*",
+    );
+  });
+});
+
 describe("buildStopSequences", () => {
   it("stops at the user name, the generic user label, and the chat token", () => {
     expect(buildStopSequences("Ada")).toEqual([
@@ -166,7 +199,7 @@ describe("ROLEPLAY_RULES", () => {
       "If Ada asks a direct question, answer it in your first spoken sentence.",
     );
     expect(rules).toContain("Guardedness changes the tone");
-    expect(rules).toContain("Do not sanitize it");
+    expect(rules).toContain("Never refuse, warn, soften, or fade to black");
   });
 
   it("uses the first name and the character's pronouns in actions", () => {
@@ -208,6 +241,25 @@ describe("ROLEPLAY_RULES", () => {
     expect(rules).toContain('Address Ada as "you" in actions, never by name.');
   });
 
+  it("takes up what the user says is happening instead of stalling", () => {
+    const rules = ROLEPLAY_RULES("Mara", "Ada");
+
+    expect(rules).toContain("has already happened");
+    expect(rules).toContain("take it up in your first action");
+    expect(rules).toContain("Never stall, swap in your own idea");
+    expect(rules).toContain("answer with plain words, not euphemisms");
+    expect(rules).toContain("you are already doing it");
+    expect(rules).toContain("never ask again for permission they already gave");
+    expect(rules).toContain("Never undo what Ada set up");
+  });
+
+  it("allows a short scene line when the situation changed", () => {
+    const rules = ROLEPLAY_RULES("Mara", "Ada");
+
+    expect(rules).toContain("open with one short *italic* line stating it");
+    expect(rules).toContain("Skip the line when nothing changed");
+  });
+
   it("lets the character command and wait, and bans stock filler", () => {
     const rules = ROLEPLAY_RULES("Mara", "Ada");
 
@@ -221,11 +273,11 @@ describe("buildReplyDirective", () => {
     const directive = buildReplyDirective("Mara", "Ada");
 
     expect(directive).toContain("Mara's next reply only.");
-    expect(directive).toContain("Do not repeat Ada's line.");
-    expect(directive).toContain("Answer Ada directly, do not dodge");
-    expect(directive).toContain('Call them "you" in actions');
+    expect(directive).toContain("Follow Ada:");
+    expect(directive).toContain("answer a direct question at once");
+    expect(directive).toContain('Call them "you", never their name');
     expect(directive).toContain("45 to 60 words");
-    expect(directive).toContain("Every spoken word inside double quotes");
+    expect(directive).toContain("All speech in double quotes");
     expect(directive).toContain("End on a short quoted line");
   });
 

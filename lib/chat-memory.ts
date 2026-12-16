@@ -14,7 +14,7 @@ export const EMPTY_MEMORY: ChatMemory = {
 
 const MAX_FACTS = 8;
 const MAX_PINNED = 4;
-const MAX_RECENT = 4;
+const MAX_RECENT = 3;
 const MAX_FACT_CHARS = 90;
 const MAX_PIN_CHARS = 220;
 const MAX_SCENE_CHARS = 90;
@@ -320,7 +320,7 @@ export function formatRecentBeats(memory: ChatMemory): string {
   if (memory.recent.length === 0) {
     return "";
   }
-  return `Recent beats:\n${memory.recent
+  return `Recent beats (continue from these, do not repeat them):\n${memory.recent
     .map((beat) => `- ${clip(beat, MAX_BEAT_CHARS)}`)
     .join("\n")}`;
 }

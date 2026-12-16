@@ -75,13 +75,13 @@ describe("recent beats", () => {
     expect(beat).toContain("Still here");
   });
 
-  it("keeps only the newest four beats", () => {
+  it("keeps only the newest three beats", () => {
     let memory = EMPTY_MEMORY;
     for (let index = 0; index < 6; index += 1) {
       memory = addRecentBeat(memory, `Beat ${index}`);
     }
 
-    expect(memory.recent).toEqual(["Beat 2", "Beat 3", "Beat 4", "Beat 5"]);
+    expect(memory.recent).toEqual(["Beat 3", "Beat 4", "Beat 5"]);
   });
 
   it("replaces the newest beat when a reply is retried", () => {
@@ -125,7 +125,7 @@ describe("formatMemory", () => {
     });
 
     expect(text).toContain("Scene: At the old library");
-    expect(text).toContain("Recent beats:");
+    expect(text).toContain("Recent beats");
     expect(text).toContain("She sets the letter on the desk");
     expect(text).toContain("Pinned details:");
     expect(text).toContain("She keeps the blue letter in her coat.");
@@ -144,7 +144,7 @@ describe("formatMemory", () => {
     expect(formatMemory(memory, { includeRecent: false })).not.toContain(
       "Recent beats:",
     );
-    expect(formatRecentBeats(memory)).toContain("Recent beats:");
+    expect(formatRecentBeats(memory)).toContain("Recent beats");
     expect(formatRecentBeats(memory)).toContain("She sets the letter down");
   });
 
