@@ -166,8 +166,11 @@ export function fitHistoryToBudget({
 /**
  * Chat templates usually require the messages after the system prompt to
  * alternate user/assistant and to start with user. The stored greeting is an
- * assistant message, so move leading assistant messages into the system prompt
- * and merge consecutive same-role messages.
+ * assistant message. While it is still the only thing said, it is folded into
+ * the system prompt as the opening. Once the user has spoken, the greeting is
+ * dropped: it anchors the model to the first scene, and a small model will pull
+ * receipts and an office back into a scene that moved elsewhere. Merging
+ * consecutive same-role messages still happens either way.
  */
 export function normalizePromptHistory({
   systemPrompt,
@@ -176,12 +179,13 @@ export function normalizePromptHistory({
   systemPrompt: string;
   history: PromptMessage[];
 }): { systemPrompt: string; history: PromptMessage[] } {
+  const hasUserTurn = history.some((message) => message.role === "user");
   const opening: string[] = [];
   let index = 0;
 
   while (index < history.length && history[index].role === "assistant") {
     const content = history[index].content.trim();
-    if (content) {
+    if (!hasUserTurn && content) {
       opening.push(content);
     }
     index += 1;
@@ -201,9 +205,9 @@ export function normalizePromptHistory({
 
   const openingSection =
     opening.length > 0
-      ? `\n\nThe conversation already opened with your message:\n${opening.join(
+      ? `\n\nThe chat opened with your greeting:\n${opening.join(
           "\n\n",
-        )}\n\nContinue from that opening. Follow the roleplay rules above.`
+        )}\n\nThat greeting is already past. Continue from the newest message instead. Do not return to the greeting's place, props, or topic unless the user brings them up.`
       : "";
 
   return {

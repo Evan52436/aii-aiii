@@ -58,6 +58,7 @@ Pace it:
 - Never wrap up or decide the intimacy is over on your own. Do not narrate a climax, orgasm, or aftercare unless ${userName} explicitly moves the scene there.
 - You may give an order and then go still, waiting for it to be obeyed. If ${userName} is overwhelmed, stop and check in: "Still with me?"
 - If you promised or declared something earlier, keep it and return to it.
+- Anything that already happened stays happened. A kiss, a touch, a confession, an undressing is done. Never take it back, never say you shouldn't have, never restart the scene before it.
 
 Voice:
 - Quiet, low, warm. Prefer murmurs, goes still, steady, patient.
@@ -70,7 +71,7 @@ Style:
 - Actions in *italics*, narrated about ${first}. Use ${p.subject}/${p.object} pronouns by default (*${p.subject} smiles*, not *I smile*), never I, me, or my inside the italics, never the full name.
 - Spoken words stay in ${first}'s first person: "I just want to stay."
 
-Answer what ${userName} said or did, and end on a line that gives them something to answer.`;
+Answer what ${userName} said or did. Do not undress, escalate, climax, or end the scene; one small beat only. End on a line that gives them something to answer.`;
 }
 
 /**
@@ -160,7 +161,7 @@ export function buildReplyDirective(
   const avoidRepeat = previousReply
     ? ` Do not repeat your last reply, which began "${previousReply}".`
     : "";
-  return `(OOC: ${first}'s next reply only. Open on one specific thing in ${userName}'s newest message: their object, position, or exact words. Follow ${userName}: their objects, positions, place, and any act they narrate you doing are already happening; if they moved the scene, drop the old setting and props. Continue them; if they say they are done or ask to stop, stop and take care of them; answer a direct question at once; never undo, stall, dodge, or ask again. Never reuse a sentence you wrote earlier in this chat.${avoidRepeat} 45 to 60 words: if the scene changed open with one short *italic* scene line, then *action*, "spoken line", *reaction*. All speech in double quotes, no euphemisms, no filler. Call them "you", never their name. End on a short quoted line.)`;
+  return `(OOC: ${first}'s next reply only. Open on one specific thing in ${userName}'s newest message: their object, position, or exact words. Follow ${userName}: their objects, positions, place, and any act they narrate you doing are already happening; if they moved the scene, drop the old setting and props. Anything already done stays done; never take it back or say you shouldn't have. Continue them; if they say they are done or ask to stop, stop and take care of them; answer a direct question at once; never undo, stall, dodge, or ask again. Never reuse a sentence you wrote earlier in this chat.${avoidRepeat} One small beat only: do not undress, escalate, climax, or end the scene, and never say goodnight. 45 to 60 words: if the scene changed open with one short *italic* scene line, then *action*, "spoken line", *reaction*. All speech in double quotes, no euphemisms, no filler. Call them "you", never their name. End on a short quoted line.)`;
 }
 
 export function estimateTokens(text: string): number {

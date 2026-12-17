@@ -6,6 +6,7 @@ import { chatMessageInputSchema } from "@/lib/chat-schema";
 import { toFieldErrors, isUuid } from "@/lib/character-schema";
 import { getChatForUser, saveExchange } from "@/lib/chats-data";
 import { LlmError } from "@/lib/llm";
+import { sceneEndingRequested } from "@/lib/roleplay";
 import { refreshSceneForChat } from "@/lib/scene-summary";
 
 export const dynamic = "force-dynamic";
@@ -88,10 +89,19 @@ export async function POST(request: Request, context: RouteContext) {
       replyContent: reply,
     });
 
-    // Keep the scene note current without making the user wait. A stale note is
-    // how a finished scene gets played again from the start, so it is refreshed
-    // after every exchange. It rides in the memory block with the next reply.
-    after(() => refreshSceneForChat({ chat, userId }));
+    // Keep the scene note current without making the user wait. Every second
+    // exchange is enough to follow a scene, and an ending is refreshed at once
+    // so the next reply cannot restart the act. The note rides in the memory
+    // block with the following reply.
+    const userTurns =
+      chat.messages.filter((message) => message.role === "user").length + 1;
+    if (
+      userTurns === 1 ||
+      userTurns % 2 === 0 ||
+      sceneEndingRequested(content)
+    ) {
+      after(() => refreshSceneForChat({ chat, userId }));
+    }
 
     return NextResponse.json(
       {

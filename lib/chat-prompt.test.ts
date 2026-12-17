@@ -172,7 +172,7 @@ describe("fitHistoryToBudget", () => {
 });
 
 describe("normalizePromptHistory", () => {
-  it("moves a leading greeting into the system prompt", () => {
+  it("drops the greeting once the user has spoken", () => {
     const normalized = normalizePromptHistory({
       systemPrompt: "You are Mara.",
       history: [
@@ -184,13 +184,22 @@ describe("normalizePromptHistory", () => {
     expect(normalized.history).toEqual([
       { role: "user", content: "The tide held me." },
     ]);
+    expect(normalized.systemPrompt).toBe("You are Mara.");
+  });
+
+  it("folds a greeting into the system prompt when nothing was said yet", () => {
+    const normalized = normalizePromptHistory({
+      systemPrompt: "You are Mara.",
+      history: [
+        { role: "assistant", content: "*She looks up.* You are late." },
+      ],
+    });
+
+    expect(normalized.history).toEqual([]);
     expect(normalized.systemPrompt).toContain(
-      "The conversation already opened with your message:",
+      "The chat opened with your greeting:",
     );
     expect(normalized.systemPrompt).toContain("*She looks up.* You are late.");
-    expect(normalized.systemPrompt.endsWith("Follow the roleplay rules above.")).toBe(
-      true,
-    );
   });
 
   it("merges consecutive messages with the same role", () => {
@@ -226,10 +235,7 @@ describe("buildPromptMessages", () => {
       "system",
       "user",
     ]);
-    expect(prompt[0].content).toContain("You are Mara.");
-    expect(prompt[0].content).toContain(
-      "The conversation already opened with your message:",
-    );
+    expect(prompt[0].content).toBe("You are Mara.");
     expect(prompt[1]).toEqual({
       role: "user",
       content: "Where is the harbour?",
