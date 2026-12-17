@@ -25,3 +25,24 @@ export function parseRichText(text: string): RichTextToken[] {
     return [{ kind: "text", value: part }];
   });
 }
+
+/**
+ * Drops asterisks that do not pair up into a bold or italic span. Small models
+ * leave one behind when they forget a closing marker, and it renders as a
+ * literal star in the middle of a reply.
+ */
+export function stripStrayAsterisks(text: string): string {
+  if (!text.includes("*")) {
+    return text;
+  }
+
+  let out = "";
+  let cursor = 0;
+  for (const match of text.matchAll(TOKEN_PATTERN)) {
+    const start = match.index ?? 0;
+    out += text.slice(cursor, start).replace(/\*/g, "");
+    out += match[0];
+    cursor = start + match[0].length;
+  }
+  return out + text.slice(cursor).replace(/\*/g, "");
+}

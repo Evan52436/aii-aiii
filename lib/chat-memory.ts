@@ -17,9 +17,9 @@ const MAX_PINNED = 4;
 const MAX_RECENT = 3;
 const MAX_FACT_CHARS = 90;
 const MAX_PIN_CHARS = 220;
-const MAX_SCENE_CHARS = 90;
+const MAX_SCENE_CHARS = 300;
 const MAX_BEAT_CHARS = 90;
-const MAX_PROMPT_CHARS = 780;
+const MAX_PROMPT_CHARS = 1000;
 
 const STOP_VALUES = new Set([
   "it",
@@ -244,6 +244,11 @@ export function summarizeBeat(text: string): string {
 
 function wordCount(value: string) {
   return value.split(/\s+/).filter(Boolean).length;
+}
+
+/** Replaces the scene state the model reads before every reply. */
+export function setScene(memory: ChatMemory, scene: string): ChatMemory {
+  return { ...memory, scene: clip(clean(scene), MAX_SCENE_CHARS) };
 }
 
 export function addRecentBeat(memory: ChatMemory, beat: string): ChatMemory {

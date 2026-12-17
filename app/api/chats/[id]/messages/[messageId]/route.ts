@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 
 import { getCurrentUserId } from "@/lib/auth";
 import { generateReply } from "@/lib/chat-reply";
@@ -9,6 +9,7 @@ import {
   updateAssistantMessageForUser,
 } from "@/lib/chats-data";
 import { LlmError } from "@/lib/llm";
+import { refreshSceneForChat } from "@/lib/scene-summary";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -117,6 +118,9 @@ export async function POST(_request: Request, context: RouteContext) {
     if (!updated) {
       return notFound();
     }
+
+    // The retry rewrote the newest reply, so the scene note should follow it.
+    after(() => refreshSceneForChat({ chat, userId }));
 
     return NextResponse.json({ reply: updated });
   } catch (error) {

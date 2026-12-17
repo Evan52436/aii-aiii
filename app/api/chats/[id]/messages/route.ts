@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 
 import { getCurrentUserId } from "@/lib/auth";
 import { generateReply } from "@/lib/chat-reply";
@@ -6,6 +6,7 @@ import { chatMessageInputSchema } from "@/lib/chat-schema";
 import { toFieldErrors, isUuid } from "@/lib/character-schema";
 import { getChatForUser, saveExchange } from "@/lib/chats-data";
 import { LlmError } from "@/lib/llm";
+import { refreshSceneForChat } from "@/lib/scene-summary";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -86,6 +87,11 @@ export async function POST(request: Request, context: RouteContext) {
       userContent: content,
       replyContent: reply,
     });
+
+    // Keep the scene note current without making the user wait. A stale note is
+    // how a finished scene gets played again from the start, so it is refreshed
+    // after every exchange. It rides in the memory block with the next reply.
+    after(() => refreshSceneForChat({ chat, userId }));
 
     return NextResponse.json(
       {

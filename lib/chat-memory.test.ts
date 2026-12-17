@@ -7,6 +7,7 @@ import {
   formatMemory,
   formatRecentBeats,
   parseMemory,
+  setScene,
   summarizeBeat,
   forgetRecentBeat,
   togglePinned,
@@ -60,6 +61,31 @@ describe("extractMemory", () => {
 
     expect(second.facts.filter((fact) => fact === "Likes: rain")).toHaveLength(
       1,
+    );
+  });
+});
+
+describe("setScene", () => {
+  it("stores a clean one-line note", () => {
+    const memory = setScene(
+      EMPTY_MEMORY,
+      "  Iroha is cuffed to the headboard, naked.  ",
+    );
+
+    expect(memory.scene).toBe("Iroha is cuffed to the headboard, naked.");
+  });
+
+  it("keeps the note at 300 characters", () => {
+    const memory = setScene(EMPTY_MEMORY, "x".repeat(600));
+
+    expect(memory.scene.length).toBeLessThanOrEqual(300);
+  });
+
+  it("puts the note into the memory block", () => {
+    const memory = setScene(EMPTY_MEMORY, "The scene has ended. Iroha sleeps.");
+
+    expect(formatMemory(memory)).toContain(
+      "Scene: The scene has ended. Iroha sleeps",
     );
   });
 });

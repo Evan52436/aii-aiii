@@ -71,10 +71,12 @@ export async function callChatCompletion({
   messages,
   temperature,
   stop,
+  maxTokens = REPLY_MAX_TOKENS,
 }: {
   messages: CompletionMessage[];
   temperature: number;
   stop: string[];
+  maxTokens?: number;
 }): Promise<string> {
   const baseUrl = process.env.LLM_BASE_URL?.trim().replace(/\/+$/, "");
   if (!baseUrl) {
@@ -99,7 +101,7 @@ export async function callChatCompletion({
       body: JSON.stringify({
         model,
         messages,
-        max_tokens: REPLY_MAX_TOKENS,
+        max_tokens: maxTokens,
         temperature,
         top_p: TOP_P,
         frequency_penalty: FREQUENCY_PENALTY,

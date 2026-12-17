@@ -12,7 +12,9 @@ import {
   buildReplyDirective,
   buildStopSequences,
   cleanReply,
+  isRepeatedReply,
   REPLY_MAX_TOKENS,
+  sceneEndingRequested,
 } from "@/lib/roleplay";
 import { getUserProfile } from "@/lib/user-profile";
 
@@ -56,29 +58,57 @@ export async function generateReply({
   // instead of the system prompt, so the cached prefix stays valid and an
   // update costs only the few tokens in the memory block.
   const memory = formatMemory(chat.memory);
+  const lastUserTurn =
+    history.filter((message) => message.role === "user").at(-1)?.content ?? "";
+  const newestUserIndex = history
+    .map((message) => message.role)
+    .lastIndexOf("user");
+  const lastAssistantTurn =
+    history
+      .slice(0, Math.max(0, newestUserIndex))
+      .filter((message) => message.role === "assistant")
+      .at(-1)?.content ?? "";
   const directive = buildReplyDirective(chat.character.name, userName, {
     continuation,
+    endScene: !continuation && sceneEndingRequested(lastUserTurn),
+    previousReply: lastAssistantTurn.replace(/\s+/g, " ").slice(0, 70),
   });
 
-  const prompt = buildPromptMessages({
-    systemPrompt,
-    history,
-    budget: parseContextBudget(process.env.CONTEXT_BUDGET),
-    reserve: REPLY_MAX_TOKENS + 64,
-    replyDirective: memory
-      ? `${directive}\n\nMemory (treat as true, do not quote it back):\n${memory}`
-      : directive,
-  });
+  const buildPrompt = (note: string) =>
+    buildPromptMessages({
+      systemPrompt,
+      history,
+      budget: parseContextBudget(process.env.CONTEXT_BUDGET),
+      reserve: REPLY_MAX_TOKENS + 64,
+      replyDirective: memory
+        ? `${note}\n\nMemory (treat as true, do not quote it back):\n${memory}`
+        : note,
+    });
 
-  const rawReply = await callChatCompletion({
-    messages: prompt,
-    temperature: profile.temperature,
-    stop: buildStopSequences(userName),
-  });
+  const ask = async (note: string) =>
+    cleanReply(
+      await callChatCompletion({
+        messages: buildPrompt(note),
+        temperature: profile.temperature,
+        stop: buildStopSequences(userName),
+      }),
+      chat.character.name,
+      chat.character.pronouns,
+    );
 
-  return cleanReply(
-    rawReply,
-    chat.character.name,
-    chat.character.pronouns,
-  );
+  const reply = await ask(directive);
+
+  // The model can hand back the previous reply with a few words swapped, which
+  // freezes the scene. One retry with a directive that names the problem is
+  // cheaper than showing the user a repeat.
+  if (!continuation && isRepeatedReply(reply, lastAssistantTurn)) {
+    const retry = await ask(
+      buildReplyDirective(chat.character.name, userName, { mustChange: true }),
+    );
+    if (!isRepeatedReply(retry, lastAssistantTurn)) {
+      return retry;
+    }
+  }
+
+  return reply;
 }

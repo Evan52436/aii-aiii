@@ -189,6 +189,18 @@ Nothing is deleted. Every message stays in the database and in the UI. The
 budget only decides how many of the newest messages are sent to the model, so a
 long chat keeps scrolling fine but the model stops seeing its oldest turns.
 
+### What the chat remembers
+
+`chats.memory` holds a compact note that rides on the newest user message, not
+in the system prompt, so the cached prefix stays valid. After every exchange an
+`after()` callback asks the model for a fresh scene note (place, positions,
+clothing, restraints, props, mood, whether the moment ended) and stores it. The
+call runs after the reply is sent, so it never delays the user, but it is a
+second model request per turn. The note is the reason a finished scene does not
+restart from nothing when the history window has moved past it. A short recap
+of the user's own recent actions rides along with it, and long-pressed messages
+can be pinned as durable details.
+
 
 ### If chat returns 502
 

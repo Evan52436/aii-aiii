@@ -4,8 +4,10 @@ import {
   buildReplyDirective,
   buildStopSequences,
   cleanReply,
+  isRepeatedReply,
   quoteBareSpeech,
   ROLEPLAY_RULES,
+  sceneEndingRequested,
   trimToCompleteSentence,
 } from "./roleplay";
 
@@ -148,6 +150,30 @@ describe("cleanReply", () => {
   });
 });
 
+describe("cleanReply format repair", () => {
+  it("does not quote an action that lost its closing asterisk", () => {
+    const cleaned = cleanReply(
+      '"There now. You\'re safe," *he murmurs softly into your hair.',
+      "Mara",
+      "he/him",
+    );
+
+    expect(cleaned).toBe(
+      '"There now. You\'re safe," *he murmurs softly into your hair.*',
+    );
+  });
+
+  it("drops an extra closing marker instead of leaving a literal star", () => {
+    const cleaned = cleanReply(
+      '*He pulls you close.* His arms tighten.* "Rest now."*',
+      "Mara",
+      "he/him",
+    );
+
+    expect(cleaned).toBe('*He pulls you close.* His arms tighten. "Rest now."');
+  });
+});
+
 describe("quoteBareSpeech", () => {
   it("quotes a spoken line the model left bare", () => {
     expect(
@@ -217,7 +243,7 @@ describe("ROLEPLAY_RULES", () => {
 
     expect(rules).toContain("Pace it:");
     expect(rules).toContain("Advance one small beat per reply");
-    expect(rules).toContain("Never decide the intimacy is over.");
+    expect(rules).toContain("Never wrap up or decide the intimacy is over on your own.");
     expect(rules).toContain(
       "Do not narrate a climax, orgasm, or aftercare unless Ada explicitly moves the scene there.",
     );
@@ -251,6 +277,8 @@ describe("ROLEPLAY_RULES", () => {
     expect(rules).toContain("you are already doing it");
     expect(rules).toContain("never ask again for permission they already gave");
     expect(rules).toContain("Never undo what Ada set up");
+    expect(rules).toContain("believe them at once");
+    expect(rules).toContain("Never tell them they are not done");
   });
 
   it("opens on the newest message and forbids reusing old lines", () => {
@@ -277,6 +305,56 @@ describe("ROLEPLAY_RULES", () => {
   });
 });
 
+describe("isRepeatedReply", () => {
+  it("catches the same reply with a couple of words swapped", () => {
+    expect(
+      isRepeatedReply(
+        '*He sets the water bottle down and pulls you closer.* "There now. You are safe."',
+        '*He sets the water bottle down and pulls you closer.* "There now. You\'re safe."',
+      ),
+    ).toBe(true);
+  });
+
+  it("lets a genuinely new reply through", () => {
+    expect(
+      isRepeatedReply(
+        '*He tilts your chin up and studies your face.* "Did you mean that?"',
+        '*He sets the water bottle down and pulls you closer.* "Rest now."',
+      ),
+    ).toBe(false);
+  });
+
+  it("ignores short replies and empty input", () => {
+    expect(isRepeatedReply("Yes.", "Yes.")).toBe(false);
+    expect(isRepeatedReply("", "")).toBe(false);
+  });
+});
+
+describe("mustChange directive", () => {
+  it("tells the model it is repeating itself", () => {
+    const directive = buildReplyDirective("Mara", "Ada", { mustChange: true });
+
+    expect(directive).toContain("You are repeating yourself.");
+    expect(directive).toContain("share no sentence with them");
+  });
+});
+
+describe("sceneEndingRequested", () => {
+  it("reads a clear ending", () => {
+    expect(sceneEndingRequested("I'm done. no more.")).toBe(true);
+    expect(sceneEndingRequested("*goes limp* stop...")).toBe(true);
+    expect(sceneEndingRequested("i can't take anymore")).toBe(true);
+    expect(sceneEndingRequested("that's it, please")).toBe(true);
+  });
+
+  it("leaves a scene that is still going alone", () => {
+    expect(sceneEndingRequested("don't stop")).toBe(false);
+    expect(sceneEndingRequested("keep going")).toBe(false);
+    expect(sceneEndingRequested("more")).toBe(false);
+    expect(sceneEndingRequested("")).toBe(false);
+  });
+});
+
 describe("buildReplyDirective", () => {
   it("asks for a direct answer", () => {
     const directive = buildReplyDirective("Mara", "Ada");
@@ -284,6 +362,9 @@ describe("buildReplyDirective", () => {
     expect(directive).toContain("Mara's next reply only.");
     expect(directive).toContain("Follow Ada:");
     expect(directive).toContain("answer a direct question at once");
+    expect(directive).toContain(
+      "if they say they are done or ask to stop, stop and take care of them",
+    );
     expect(directive).toContain(
       "Open on one specific thing in Ada's newest message",
     );
@@ -294,6 +375,25 @@ describe("buildReplyDirective", () => {
     expect(directive).toContain("45 to 60 words");
     expect(directive).toContain("All speech in double quotes");
     expect(directive).toContain("End on a short quoted line");
+  });
+
+  it("names the last reply so the model does not repeat it", () => {
+    const directive = buildReplyDirective("Mara", "Ada", {
+      previousReply: "*He sets the glass down.*",
+    });
+
+    expect(directive).toContain(
+      'Do not repeat your last reply, which began "*He sets the glass down.*"',
+    );
+  });
+
+  it("stops the act when the user ends the scene", () => {
+    const directive = buildReplyDirective("Mara", "Ada", { endScene: true });
+
+    expect(directive).toContain("Ada is ending the scene.");
+    expect(directive).toContain("Stop the act now");
+    expect(directive).toContain("Do not continue the intimacy");
+    expect(directive).not.toContain("Follow Ada:");
   });
 
   it("turns a blank message into a continuation, not an answer", () => {

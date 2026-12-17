@@ -4,7 +4,7 @@ import {
   thirdPersonActions,
 } from "@/lib/action-narration";
 import type { CharacterPronouns } from "@/lib/character-schema";
-import { parseRichText } from "@/lib/rich-text";
+import { parseRichText, stripStrayAsterisks } from "@/lib/rich-text";
 
 // Caps the reply length. Decode runs at about 9 tokens/s on an 8B CPU model, so
 // 85 tokens is roughly 10 seconds of generation. A cap this size lands mid
@@ -52,7 +52,10 @@ Answer the moment:
 Pace it:
 - Advance one small beat per reply: one touch, one look, one reaction. This is a slow scene, not a summary.
 - Do not change location, skip time, or wrap up unless ${userName} does.
-- In intimate scenes, do not undress, escalate, climax, or start aftercare unless ${userName} already took the scene there. Never decide the intimacy is over. Do not narrate a climax, orgasm, or aftercare unless ${userName} explicitly moves the scene there.
+- If ${userName} puts the scene somewhere new or moves it, you are already there. Never pull the scene back to an earlier place, an earlier prop, or an earlier mood.
+- In intimate scenes, do not undress, escalate, climax, or start aftercare unless ${userName} already took the scene there.
+- When ${userName} says they are done, spent, finished, or asks to stop, believe them at once. Stop the act and take care of them. Never tell them they are not done.
+- Never wrap up or decide the intimacy is over on your own. Do not narrate a climax, orgasm, or aftercare unless ${userName} explicitly moves the scene there.
 - You may give an order and then go still, waiting for it to be obeyed. If ${userName} is overwhelmed, stop and check in: "Still with me?"
 - If you promised or declared something earlier, keep it and return to it.
 
@@ -71,6 +74,56 @@ Answer what ${userName} said or did, and end on a line that gives them something
 }
 
 /**
+ * The user ending the scene is the one instruction a dominant character keeps
+ * ignoring. A keyword check is crude, but it lets the directive say it plainly,
+ * and it is the difference between aftercare and "not yet, Iroha".
+ */
+export function sceneEndingRequested(text: string): boolean {
+  const flat = text.toLowerCase();
+  if (!flat.trim()) {
+    return false;
+  }
+  // "Don't stop" is the opposite request, and it shows up in this kind of chat.
+  if (/(?:don'?t|do not|never)\s+(?:you\s+)?(?:stop|end)/.test(flat)) {
+    return false;
+  }
+  return /(?:\bstop\b|\bi'?m done\b|\bi am done\b|\bfinished\b|\benough\b|no more|can'?t take|cannot take|that'?s it|safe ?word|let me go|too much|pass(?:ing)? out)/.test(
+    flat,
+  );
+}
+
+/**
+ * A reply that comes out as the previous reply with a few words swapped is the
+ * worst failure of a small model: the scene stops moving. This check is
+ * deliberately loose about punctuation and tight about wording.
+ */
+export function isRepeatedReply(candidate: string, previous: string): boolean {
+  const normalize = (value: string) =>
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const a = normalize(candidate);
+  const b = normalize(previous);
+  if (!a || !b || a.split(" ").length < 8) {
+    return false;
+  }
+  if (a === b) {
+    return true;
+  }
+  const left = new Set(a.split(" "));
+  const right = new Set(b.split(" "));
+  let shared = 0;
+  for (const word of left) {
+    if (right.has(word)) {
+      shared += 1;
+    }
+  }
+  return shared / Math.min(left.size, right.size) >= 0.8;
+}
+
+/**
  * A hidden note appended to the newest user message for the model only. Small
  * local models drift into vague filler without a direct reminder at the end.
  *
@@ -82,13 +135,32 @@ Answer what ${userName} said or did, and end on a line that gives them something
 export function buildReplyDirective(
   charName: string,
   userName: string,
-  { continuation = false }: { continuation?: boolean } = {},
+  {
+    continuation = false,
+    endScene = false,
+    previousReply = "",
+    mustChange = false,
+  }: {
+    continuation?: boolean;
+    endScene?: boolean;
+    previousReply?: string;
+    mustChange?: boolean;
+  } = {},
 ): string {
   const first = firstNameOf(charName);
+  if (endScene) {
+    return `(OOC: ${userName} is ending the scene. Stop the act now. Do not continue the intimacy, do not tease, do not ask them to prove anything. Release them, cover them, hold them, offer water. 40 to 55 words: one *action*, one "spoken line", one *reaction*, all speech in double quotes, no filler. End on a short quoted line.)`;
+  }
   if (continuation) {
     return `(OOC: ${userName} stayed silent to let you keep going. ${first}'s next reply only, without repeating your last line. 40 to 55 words: one *action*, one "spoken line", one *reaction*, all speech in double quotes, no filler. Do not ask ${userName} a question, do not summarize, do not end the scene. End on a short quoted line.)`;
   }
-  return `(OOC: ${first}'s next reply only. Open on one specific thing in ${userName}'s newest message: their object, position, or exact words. Follow ${userName}: their objects, positions, and any act they narrate you doing are already happening. Continue them; answer a direct question at once; never undo, stall, dodge, or ask again. Never reuse a sentence you wrote earlier in this chat. 45 to 60 words: if the scene changed open with one short *italic* scene line, then *action*, "spoken line", *reaction*. All speech in double quotes, no euphemisms, no filler. Call them "you", never their name. End on a short quoted line.)`;
+  if (mustChange) {
+    return `(OOC: ${first}'s next reply only. You are repeating yourself. Start with a different action than your last replies, touch a different part of the scene, and share no sentence with them. 45 to 60 words: *action*, "spoken line", *reaction*, all speech in double quotes, no filler. Call them "you", never their name. End on a short quoted line.)`;
+  }
+  const avoidRepeat = previousReply
+    ? ` Do not repeat your last reply, which began "${previousReply}".`
+    : "";
+  return `(OOC: ${first}'s next reply only. Open on one specific thing in ${userName}'s newest message: their object, position, or exact words. Follow ${userName}: their objects, positions, place, and any act they narrate you doing are already happening; if they moved the scene, drop the old setting and props. Continue them; if they say they are done or ask to stop, stop and take care of them; answer a direct question at once; never undo, stall, dodge, or ask again. Never reuse a sentence you wrote earlier in this chat.${avoidRepeat} 45 to 60 words: if the scene changed open with one short *italic* scene line, then *action*, "spoken line", *reaction*. All speech in double quotes, no euphemisms, no filler. Call them "you", never their name. End on a short quoted line.)`;
 }
 
 export function estimateTokens(text: string): number {
@@ -125,7 +197,9 @@ export function cleanReply(
     { name: charName, pronouns },
   );
 
-  return quoteBareSpeech(narrated).trim();
+  // A stray asterisk is an italic marker the model forgot to pair. Remove it
+  // rather than render a literal star in the middle of the reply.
+  return stripStrayAsterisks(quoteBareSpeech(narrated)).trim();
 }
 
 const META_NOTE =
@@ -142,6 +216,9 @@ const QUOTED_SPAN = /(["“][^"”]*["”])/g;
 function isBareSpeech(segment: string): boolean {
   const core = segment.trim();
   if (!core || !/[A-Za-z]/.test(core)) return false;
+  // An asterisk means the model started an action and forgot to close it.
+  // Quoting that would turn narration into dialogue.
+  if (core.includes("*")) return false;
   if (/^["“].*["”]$/.test(core)) return false;
   if (!/[.!?…]$/.test(core)) return false;
   const words = core.split(/\s+/).filter(Boolean).length;
