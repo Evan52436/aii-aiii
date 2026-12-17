@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildPromptMessages,
+  collapseRepeatedAssistant,
   buildSystemPrompt,
   DEFAULT_CONTEXT_BUDGET,
   fitHistoryToBudget,
@@ -216,6 +217,40 @@ describe("normalizePromptHistory", () => {
       { role: "user", content: "First.\n\nSecond." },
       { role: "assistant", content: "I heard both." },
     ]);
+  });
+});
+
+describe("collapseRepeatedAssistant", () => {
+  it("drops an older copy of the same stock line", () => {
+    const collapsed = collapseRepeatedAssistant([
+      { role: "user", content: "a" },
+      {
+        role: "assistant",
+        content:
+          '"Your tight little cunt is so wet," *he murmurs.* "It is begging for my cock."',
+      },
+      { role: "user", content: "b" },
+      {
+        role: "assistant",
+        content:
+          '"Your tight little cunt is still so wet," *he whispers.* "It is begging for my cock."',
+      },
+      { role: "user", content: "c" },
+    ]);
+
+    expect(collapsed.filter((m) => m.role === "assistant")).toHaveLength(1);
+    expect(collapsed.filter((m) => m.role === "user")).toHaveLength(3);
+  });
+
+  it("keeps replies that move the scene", () => {
+    const collapsed = collapseRepeatedAssistant([
+      { role: "user", content: "a" },
+      { role: "assistant", content: "*He kisses your neck and waits.*" },
+      { role: "user", content: "b" },
+      { role: "assistant", content: '"Say it again," *he murmurs against your ear.*' },
+    ]);
+
+    expect(collapsed.filter((m) => m.role === "assistant")).toHaveLength(2);
   });
 });
 

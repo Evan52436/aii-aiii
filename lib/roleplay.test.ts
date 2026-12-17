@@ -5,7 +5,9 @@ import {
   buildStopSequences,
   cleanReply,
   isRepeatedReply,
+  isThinTurn,
   quoteBareSpeech,
+  repeatsRecentPhrase,
   ROLEPLAY_RULES,
   sceneEndingRequested,
   trimToCompleteSentence,
@@ -330,12 +332,51 @@ describe("isRepeatedReply", () => {
   });
 });
 
+describe("repeatsRecentPhrase", () => {
+  it("catches a stock phrase that came back two replies later", () => {
+    expect(
+      repeatsRecentPhrase(
+        '"Your tight little cunt is so wet," *he murmurs.* "It is begging for my cock."',
+        [
+          '"Your tight little cunt is so wet," *he murmurs.* "It is begging for my cock."',
+          '"Fuck," *he groans.* "You are so tight."',
+        ],
+      ),
+    ).toBe(true);
+  });
+
+  it("lets a fresh line through", () => {
+    expect(
+      repeatsRecentPhrase(
+        '*He turns your chin toward the window.* "Look at me, not the door."',
+        ['"Your tight little cunt is so wet," *he murmurs.*'],
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("isThinTurn", () => {
+  it("treats a bare reaction as thin", () => {
+    expect(isThinTurn("*gulp.*")).toBe(true);
+    expect(isThinTurn("*throws my head back*")).toBe(true);
+    expect(isThinTurn("mm")).toBe(true);
+    expect(isThinTurn("")).toBe(true);
+  });
+
+  it("leaves a real action alone", () => {
+    expect(
+      isThinTurn("*I pull you between my knees and hold your gaze*"),
+    ).toBe(false);
+    expect(isThinTurn("why did you stop?")).toBe(false);
+  });
+});
+
 describe("mustChange directive", () => {
   it("tells the model it is repeating itself", () => {
     const directive = buildReplyDirective("Mara", "Ada", { mustChange: true });
 
     expect(directive).toContain("You are repeating yourself.");
-    expect(directive).toContain("share no sentence with them");
+    expect(directive).toContain("reuse no phrase from your last replies");
   });
 });
 
@@ -369,7 +410,10 @@ describe("buildReplyDirective", () => {
       "Open on one specific thing in Ada's newest message",
     );
     expect(directive).toContain(
-      "Never reuse a sentence you wrote earlier in this chat",
+      "Never reuse a sentence or a phrase you wrote earlier in this chat",
+    );
+    expect(directive).toContain(
+      "Your last reply is already on the page",
     );
     expect(directive).toContain('Call them "you", never their name');
     expect(directive).toContain("45 to 60 words");
@@ -377,14 +421,14 @@ describe("buildReplyDirective", () => {
     expect(directive).toContain("End on a short quoted line");
   });
 
-  it("names the last reply so the model does not repeat it", () => {
+  it("pushes a new beat when the user only reacted", () => {
     const directive = buildReplyDirective("Mara", "Ada", {
-      previousReply: "*He sets the glass down.*",
+      thinInput: true,
     });
 
-    expect(directive).toContain(
-      'Do not repeat your last reply, which began "*He sets the glass down.*"',
-    );
+    expect(directive).toContain("Ada only reacted");
+    expect(directive).toContain("Move the scene yourself");
+    expect(directive).not.toContain("Open on one specific thing");
   });
 
   it("stops the act when the user ends the scene", () => {

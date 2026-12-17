@@ -13,7 +13,9 @@ import {
   buildStopSequences,
   cleanReply,
   isRepeatedReply,
+  isThinTurn,
   REPLY_MAX_TOKENS,
+  repeatsRecentPhrase,
   sceneEndingRequested,
 } from "@/lib/roleplay";
 import { getUserProfile } from "@/lib/user-profile";
@@ -63,15 +65,16 @@ export async function generateReply({
   const newestUserIndex = history
     .map((message) => message.role)
     .lastIndexOf("user");
-  const lastAssistantTurn =
-    history
-      .slice(0, Math.max(0, newestUserIndex))
-      .filter((message) => message.role === "assistant")
-      .at(-1)?.content ?? "";
+  const recentAssistantTurns = history
+    .slice(0, Math.max(0, newestUserIndex))
+    .filter((message) => message.role === "assistant")
+    .map((message) => message.content)
+    .slice(-4);
+  const lastAssistantTurn = recentAssistantTurns.at(-1) ?? "";
   const directive = buildReplyDirective(chat.character.name, userName, {
     continuation,
     endScene: !continuation && sceneEndingRequested(lastUserTurn),
-    previousReply: lastAssistantTurn.replace(/\s+/g, " ").slice(0, 70),
+    thinInput: !continuation && isThinTurn(lastUserTurn),
   });
 
   const buildPrompt = (note: string) =>
@@ -85,27 +88,33 @@ export async function generateReply({
         : note,
     });
 
-  const ask = async (note: string) =>
+  const ask = async (note: string, temperature: number) =>
     cleanReply(
       await callChatCompletion({
         messages: buildPrompt(note),
-        temperature: profile.temperature,
+        temperature,
         stop: buildStopSequences(userName),
       }),
       chat.character.name,
       chat.character.pronouns,
     );
 
-  const reply = await ask(directive);
+  const loops = (text: string) =>
+    isRepeatedReply(text, lastAssistantTurn) ||
+    repeatsRecentPhrase(text, recentAssistantTurns.slice(0, -1));
 
-  // The model can hand back the previous reply with a few words swapped, which
+  const reply = await ask(directive, profile.temperature);
+
+  // The model can hand back an older reply with a few words swapped, which
   // freezes the scene. One retry with a directive that names the problem is
-  // cheaper than showing the user a repeat.
-  if (!continuation && isRepeatedReply(reply, lastAssistantTurn)) {
+  // cheaper than showing the user a repeat, and a higher temperature shakes it
+  // out of the same groove.
+  if (!continuation && loops(reply)) {
     const retry = await ask(
       buildReplyDirective(chat.character.name, userName, { mustChange: true }),
+      Math.min(1.15, profile.temperature + 0.2),
     );
-    if (!isRepeatedReply(retry, lastAssistantTurn)) {
+    if (!loops(retry)) {
       return retry;
     }
   }

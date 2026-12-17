@@ -125,6 +125,62 @@ export function isRepeatedReply(candidate: string, previous: string): boolean {
 }
 
 /**
+ * Catches a stock phrase that has already been used in an earlier reply. A
+ * word-overlap check on the immediately previous reply misses the common loop
+ * shape: turn 3 copies turn 1, while turn 2 was different.
+ */
+export function repeatsRecentPhrase(
+  candidate: string,
+  recentReplies: string[],
+): boolean {
+  const words = (value: string) =>
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter(Boolean);
+  const grams = (list: string[]) => {
+    const out = new Set<string>();
+    for (let index = 0; index + 4 <= list.length; index += 1) {
+      out.add(list.slice(index, index + 4).join(" "));
+    }
+    return out;
+  };
+
+  const mine = words(candidate);
+  if (mine.length < 8) {
+    return false;
+  }
+  const theirs = grams(recentReplies.flatMap(words));
+  let hits = 0;
+  for (const gram of grams(mine)) {
+    if (theirs.has(gram)) {
+      hits += 1;
+    }
+  }
+  return hits >= 2;
+}
+
+/**
+ * A message that is only a reaction ("*gulp*", "mm", "*throws my head back*")
+ * gives the model nothing to open on, so it reaches for the same stock lines.
+ * Those turns need a directive that pushes a new beat instead.
+ */
+export function isThinTurn(text: string): boolean {
+  if (!text.trim()) {
+    return true;
+  }
+  if (text.includes("?")) {
+    return false;
+  }
+  const words = text
+    .replace(/[^a-z0-9\s]/gi, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+  return words.length <= 4;
+}
+
+/**
  * A hidden note appended to the newest user message for the model only. Small
  * local models drift into vague filler without a direct reminder at the end.
  *
@@ -139,13 +195,13 @@ export function buildReplyDirective(
   {
     continuation = false,
     endScene = false,
-    previousReply = "",
     mustChange = false,
+    thinInput = false,
   }: {
     continuation?: boolean;
     endScene?: boolean;
-    previousReply?: string;
     mustChange?: boolean;
+    thinInput?: boolean;
   } = {},
 ): string {
   const first = firstNameOf(charName);
@@ -156,12 +212,12 @@ export function buildReplyDirective(
     return `(OOC: ${userName} stayed silent to let you keep going. ${first}'s next reply only, without repeating your last line. 40 to 55 words: one *action*, one "spoken line", one *reaction*, all speech in double quotes, no filler. Do not ask ${userName} a question, do not summarize, do not end the scene. End on a short quoted line.)`;
   }
   if (mustChange) {
-    return `(OOC: ${first}'s next reply only. You are repeating yourself. Start with a different action than your last replies, touch a different part of the scene, and share no sentence with them. 45 to 60 words: *action*, "spoken line", *reaction*, all speech in double quotes, no filler. Call them "you", never their name. End on a short quoted line.)`;
+    return `(OOC: ${first}'s next reply only. You are repeating yourself. Do a different action in a different place on the scene, say something you have not said yet, and reuse no phrase from your last replies. 45 to 60 words: *action*, "spoken line", *reaction*, all speech in double quotes, no filler. Call them "you", never their name. End on a short quoted line.)`;
   }
-  const avoidRepeat = previousReply
-    ? ` Do not repeat your last reply, which began "${previousReply}".`
-    : "";
-  return `(OOC: ${first}'s next reply only. Open on one specific thing in ${userName}'s newest message: their object, position, or exact words. Follow ${userName}: their objects, positions, place, and any act they narrate you doing are already happening; if they moved the scene, drop the old setting and props. Anything already done stays done; never take it back or say you shouldn't have. Continue them; if they say they are done or ask to stop, stop and take care of them; answer a direct question at once; never undo, stall, dodge, or ask again. Never reuse a sentence you wrote earlier in this chat.${avoidRepeat} One small beat only: do not undress, escalate, climax, or end the scene, and never say goodnight. 45 to 60 words: if the scene changed open with one short *italic* scene line, then *action*, "spoken line", *reaction*. All speech in double quotes, no euphemisms, no filler. Call them "you", never their name. End on a short quoted line.)`;
+  const opening = thinInput
+    ? `${userName} only reacted; they did not give you a new beat. Do not echo their words or hold the same pose. Move the scene yourself: one new touch in a different place, a change of position, or a new order.`
+    : `Open on one specific thing in ${userName}'s newest message: their object, position, or exact words.`;
+  return `(OOC: ${first}'s next reply only. ${opening} Follow ${userName}: their objects, positions, place, and any act they narrate you doing are already happening; if they moved the scene, drop the old setting and props. Anything already done stays done; never take it back or say you shouldn't have. Continue them; if they say they are done or ask to stop, stop and take care of them; answer a direct question at once; never undo, stall, dodge, or ask again. Never reuse a sentence or a phrase you wrote earlier in this chat. Your last reply is already on the page; do not build on its wording, its pose, or its stock line. One small beat only: do not undress, escalate, climax, or end the scene, and never say goodnight. 45 to 60 words: if the scene changed open with one short *italic* scene line, then *action*, "spoken line", *reaction*. All speech in double quotes, no euphemisms, no filler. Call them "you", never their name. End on a short quoted line.)`;
 }
 
 export function estimateTokens(text: string): number {

@@ -201,6 +201,14 @@ restart from nothing when the history window has moved past it. A short recap
 of the user's own recent actions rides along with it, and long-pressed messages
 can be pinned as durable details.
 
+A small model copies the phrasing in front of it, so three near-identical
+replies in the window become a loop. Prompt assembly drops older copies of a
+repeated assistant line before the request is sent, the app retries a reply
+that reuses a phrase from the last few turns, and the model server runs DRY
+sampling (`--dry-multiplier` in `~/.local/llama-cpp/start-server.sh`) to
+penalize repeated token sequences. A turn that is only a reaction ("*gulp*")
+gets a directive that pushes a new beat instead of echoing the pose.
+
 
 ### If chat returns 502
 

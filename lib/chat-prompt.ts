@@ -1,6 +1,7 @@
 import {
   estimateTokens,
   REPLY_MAX_TOKENS,
+  repeatsRecentPhrase,
   ROLEPLAY_RULES,
 } from "@/lib/roleplay";
 import type { CharacterPronouns } from "@/lib/character-schema";
@@ -216,6 +217,29 @@ export function normalizePromptHistory({
   };
 }
 
+/**
+ * A small model copies whatever phrasing is in front of it. When the same
+ * beat has been written three times, the prompt holds three copies of the
+ * stock line and the next reply copies it again. Older duplicates are dropped
+ * from the model's history only; the chat itself is untouched.
+ */
+export function collapseRepeatedAssistant(
+  history: PromptMessage[],
+): PromptMessage[] {
+  const seen: string[] = [];
+  const out: PromptMessage[] = [];
+  for (const message of history) {
+    if (message.role === "assistant" && repeatsRecentPhrase(message.content, seen)) {
+      continue;
+    }
+    if (message.role === "assistant") {
+      seen.push(message.content);
+    }
+    out.push(message);
+  }
+  return out;
+}
+
 export function buildPromptMessages({
   systemPrompt,
   history,
@@ -229,7 +253,10 @@ export function buildPromptMessages({
   reserve?: number;
   replyDirective?: string;
 }): CompletionMessage[] {
-  const normalized = normalizePromptHistory({ systemPrompt, history });
+  const normalized = normalizePromptHistory({
+    systemPrompt,
+    history: collapseRepeatedAssistant(history),
+  });
   const directiveCost = replyDirective
     ? estimateTokens(replyDirective)
     : 0;
