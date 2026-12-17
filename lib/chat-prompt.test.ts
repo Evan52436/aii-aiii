@@ -29,7 +29,7 @@ describe("buildSystemPrompt", () => {
     });
 
     expect(prompt).toContain(
-      "You are Mara, in a private one-on-one roleplay chat with Ada.",
+      "You are Mara, in a private one-on-one roleplay with Ada.",
     );
     expect(prompt).toContain("Description:\nShe has spent thirty years");
     expect(prompt).toContain("Persona:\nDry, patient");
@@ -38,7 +38,7 @@ describe("buildSystemPrompt", () => {
     );
     expect(prompt).toContain("About Ada:\nA cartographer who distrusts maps.");
     expect(prompt).toContain(
-      "Do not change location, skip time, or wrap up unless Ada does.",
+      "Do not change location, skip time, undress, escalate, climax, or wrap up unless Ada takes it there.",
     );
   });
 

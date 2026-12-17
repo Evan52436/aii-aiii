@@ -72,11 +72,14 @@ export async function callChatCompletion({
   temperature,
   stop,
   maxTokens = REPLY_MAX_TOKENS,
+  onDelta,
 }: {
   messages: CompletionMessage[];
   temperature: number;
   stop: string[];
   maxTokens?: number;
+  /** When set, the request is streamed and each token chunk is passed here. */
+  onDelta?: (delta: string) => void;
 }): Promise<string> {
   const baseUrl = process.env.LLM_BASE_URL?.trim().replace(/\/+$/, "");
   if (!baseUrl) {
@@ -107,7 +110,7 @@ export async function callChatCompletion({
         frequency_penalty: FREQUENCY_PENALTY,
         presence_penalty: PRESENCE_PENALTY,
         stop,
-        stream: false,
+        stream: Boolean(onDelta),
       }),
       signal: controller.signal,
     };
@@ -171,6 +174,10 @@ export async function callChatCompletion({
       throw new LlmError("The model did not answer. Try again.", 502);
     }
 
+    if (onDelta) {
+      return readStreamedReply(response, onDelta);
+    }
+
     const rawBody = await response.text();
     let data: {
       choices?: Array<{ message?: { content?: unknown } }>;
@@ -213,4 +220,65 @@ export async function callChatCompletion({
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/**
+ * Reads llama-server's SSE body. The server sends one JSON object per `data:`
+ * line and closes with `data: [DONE]`. A partial line can arrive across chunks,
+ * so the leftover stays in the buffer until the next read.
+ */
+async function readStreamedReply(
+  response: Response,
+  onDelta: (delta: string) => void,
+): Promise<string> {
+  if (!response.body) {
+    throw new LlmError("The model returned an empty reply. Try again.", 502);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let text = "";
+
+  const consume = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("data:")) {
+      return;
+    }
+    const payload = trimmed.slice(5).trim();
+    if (!payload || payload === "[DONE]") {
+      return;
+    }
+    let data: { choices?: Array<{ delta?: { content?: unknown } }> };
+    try {
+      data = JSON.parse(payload) as typeof data;
+    } catch {
+      return;
+    }
+    const delta = data.choices?.[0]?.delta?.content;
+    if (typeof delta === "string" && delta.length > 0) {
+      text += delta;
+      onDelta(delta);
+    }
+  };
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      consume(line);
+    }
+  }
+  consume(buffer);
+
+  if (text.trim().length === 0) {
+    throw new LlmError("The model returned an empty reply. Try again.", 502);
+  }
+
+  return text;
 }

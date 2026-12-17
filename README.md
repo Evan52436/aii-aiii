@@ -37,11 +37,12 @@ rate limiting arrive later.
   and histories. A chat without one falls back to the default persona
 - `/chats` conversation list with the latest reply and updated date
 - `/chats/[id]` fullscreen chat screen with saved history, greeting, optimistic
-  send, a typing indicator while the model answers, and *italic* rendering for
+  send, streamed reply text as it is generated, and *italic* rendering for
   roleplay actions
 - Server-side prompt assembly with roleplay rules, character sheet, example
   dialogue, user persona, and a token budget that drops the oldest messages
-- Stop sequences, reply cleanup, and non-streaming OpenAI-compatible chat calls
+- Stop sequences, reply cleanup, and OpenAI-compatible chat calls that stream
+  tokens to the browser and run a stricter repeat check on the finished text
 - Toast notifications, skeleton loaders, and empty states with calls to action
 - Password gate with a signed, httpOnly session cookie verified in middleware
 - Postgres schema and migrations for `users`, `characters`, `chats`,
@@ -123,7 +124,7 @@ Environment variable changes require a new deployment.
 | `LLM_BASE_URL` | OpenAI-compatible base URL including `/v1` |
 | `LLM_API_KEY` | The local server's API key |
 | `LLM_MODEL` | Model name sent to `/chat/completions` |
-| `CONTEXT_BUDGET` | Prompt token budget, default `2400`. The roleplay rules take about 1,400 tokens on their own, so a much smaller budget leaves no room for history. Must stay below the model server's `-c` and small enough to prefill inside the request timeout |
+| `CONTEXT_BUDGET` | Prompt token budget, default `2400`. The system prompt takes about 1,000 tokens on its own, so a much smaller budget leaves no room for history. Must stay below the model server's per-slot context and small enough to prefill inside the request timeout |
 | `LLM_TIMEOUT_MS` | Model request timeout, default `55000`. Raise it when self-hosting |
 
 The LLM variables are required for chat. If `LLM_BASE_URL` is missing, the chat
@@ -268,16 +269,19 @@ llama-server \
   -c 4096 \
   -t 8 \
   -fa on \
-  -np 1 \
+  -np 2 \
   -nr \
   --cache-reuse 256 \
   --no-webui
 ```
 
-- `-c` must be at least `CONTEXT_BUDGET` plus `REPLY_MAX_TOKENS`. A prompt longer
-  than the server context returns HTTP 400; llama-server does not truncate it.
-  `4096` fits a 1500-token budget and a 70-token reply; each extra 4096 of
+- `-c` is the total context split across slots. Each slot must hold
+  `CONTEXT_BUDGET` plus `REPLY_MAX_TOKENS`; a longer prompt returns HTTP 400
+  because llama-server does not truncate it. `8192` with `-np 2` gives 4096 per
+  slot, which fits a 2400-token budget and a 100-token reply. Each extra 4096 of
   context costs about 1 GiB of KV cache on an 8B.
+- The second slot lets the background scene summary run while the next reply is
+  already generating, instead of queuing behind it.
 - `-nr` disables weight repacking. Repacking copies the quantized weights into a
   faster layout, which is 3.2 GiB of anonymous memory for an 8B Q4. That pushed
   the server to 8.7 GiB, the kernel evicted the mmap'd weights, and decode fell
@@ -286,8 +290,11 @@ llama-server \
 - `--cache-reuse 256` matters more than any sampler. The app drops the oldest
   messages when the history reaches `CONTEXT_BUDGET`, so the prompt starts with
   a different message every turn and a plain prefix cache misses. This flag
-  reuses the shared suffix by shifting the KV cache. Measured on the same turn:
-  re-prefilled tokens `428 → 131`, wall time `21.7 → 15.0 s`.
+  reuses the shared suffix by shifting the KV cache.
+- The memory note and the reply directive ride on the newest user turn, so only
+  the fresh tail is pre-filled each turn: the new message, the directive, and
+  the memory block, about 260 tokens. That is roughly 7 s before the first
+  streamed word. Keep the directive short; it is re-read on every message.
 - `-t 8` suits the 6 P-cores plus 4 E-cores. 6 to 16 threads stayed within 5% on
   a 4B model, so thread count is not a big lever here.
 - Measured decode speed on the upstream build: 4B Q4 `15.5` tokens/s, 7B Q6
@@ -303,11 +310,12 @@ llama-server \
   measured about 60 GB/s, so there is no spare bandwidth being wasted.
 - Prompt processing is the hard limit on an 8B. It runs at about `40` to `50`
   tokens/s, and the chat route has a 55 s LLM timeout inside a 60 s Vercel
-  function. That caps the entire prompt near 1,800 tokens before the reply even
-  starts. A 2,000-token prompt measured 62 s of prefill and was killed
-  mid-request. A hosted deployment on a 60 s cap should keep `CONTEXT_BUDGET`
-  near `1200`; the self-hosted default is `2400`, because the rules alone take
-  about 1,400 tokens and a smaller budget leaves no history at all.
+  function. That caps the entire prompt near 1,800 tokens, so a cold prompt
+  (after a restart or a rules edit) can take 25 s or more. Warm turns re-prefill
+  only the tail. A hosted deployment on a 60 s cap should keep
+  `CONTEXT_BUDGET` near `1200`; the self-hosted default is `2400`, because the
+  system prompt alone takes about 1,000 tokens and a smaller budget leaves no
+  history at all.
 - Prefill is only paid once per prompt prefix. llama-server keeps the KV cache
   between turns and even after a client timeout, so a warm chat only processes
   the new messages. The slow case is the first message after a server restart,

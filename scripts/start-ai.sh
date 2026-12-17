@@ -19,7 +19,11 @@ cd "$(dirname "$0")/.."
 
 PORT="${PORT:-5001}"
 HOST="${HOST:-127.0.0.1}"
-CTX="${CTX:-4096}"
+# Two slots let the background scene summary run while the next reply is
+# already generating. Each slot gets 4096, so the server context is 8192; on an
+# 8B that is about 1.4 GiB more KV cache than a single slot.
+CTX="${CTX:-8192}"
+NP="${NP:-2}"
 THREADS="${THREADS:-8}"
 MODEL="${MODEL:-/run/media/chargerleptop/Windows-SSD/Users/chargerleptop/Documents/1LINUXDOWNLOAD/Llama-3.1-8B-Stheno-v3.4-Q4_K_M.gguf}"
 
@@ -122,7 +126,7 @@ else
   say model "starting $(basename "$MODEL")"
   mkdir -p "$(dirname "$MODEL_LOG")"
   : > "$MODEL_LOG"
-  PORT="$PORT" HOST="$HOST" CTX="$CTX" THREADS="$THREADS" LLM_API_KEY="$KEY" \
+  PORT="$PORT" HOST="$HOST" CTX="$CTX" NP="$NP" THREADS="$THREADS" LLM_API_KEY="$KEY" \
     setsid nohup "$SERVER" "$MODEL" >>"$MODEL_LOG" 2>&1 </dev/null &
 
   ready=no

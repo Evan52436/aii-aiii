@@ -219,24 +219,24 @@ describe("buildStopSequences", () => {
 });
 
 describe("ROLEPLAY_RULES", () => {
-  it("tells the model to answer the current line instead of dodging", () => {
+  it("answers the current line instead of dodging", () => {
     const rules = ROLEPLAY_RULES("Mara", "Ada");
 
     expect(rules).toContain("Answer the moment:");
     expect(rules).toContain(
-      "If Ada asks a direct question, answer it in your first spoken sentence.",
+      "Answer a direct question in your first spoken sentence.",
     );
     expect(rules).toContain("Guardedness changes the tone");
-    expect(rules).toContain("Never refuse, warn, soften, or fade to black");
+    expect(rules).toContain("never warn, refuse, soften, or fade to black");
   });
 
   it("uses the first name and the character's pronouns in actions", () => {
     const rules = ROLEPLAY_RULES("Iroha Natsume", "Ada", "she/her");
 
     expect(rules).toContain(
-      "You are Iroha, in a private one-on-one roleplay chat with Ada.",
+      "You are Iroha, in a private one-on-one roleplay with Ada.",
     );
-    expect(rules).toContain("Use she/her pronouns by default");
+    expect(rules).toContain("she/her");
     expect(rules).not.toContain("You are Iroha Natsume,");
   });
 
@@ -245,10 +245,7 @@ describe("ROLEPLAY_RULES", () => {
 
     expect(rules).toContain("Pace it:");
     expect(rules).toContain("Advance one small beat per reply");
-    expect(rules).toContain("Never wrap up or decide the intimacy is over on your own.");
-    expect(rules).toContain(
-      "Do not narrate a climax, orgasm, or aftercare unless Ada explicitly moves the scene there.",
-    );
+    expect(rules).toContain("Do not narrate a climax, orgasm, or aftercare on your own.");
   });
 
   it("asks for the short blocks and the closing line", () => {
@@ -257,14 +254,15 @@ describe("ROLEPLAY_RULES", () => {
     expect(rules).toContain("Shape the reply:");
     expect(rules).toContain("45 to 60 words in three short blocks");
     expect(rules).toContain("ending on a spoken line of six words or fewer");
-    expect(rules).toContain("Anchor in one concrete detail already in the scene");
     expect(rules).toContain("Never write dialogue bare");
   });
 
   it("allows narrating the consequence of what the user already stated", () => {
     const rules = ROLEPLAY_RULES("Mara", "Ada");
 
-    expect(rules).toContain("you may narrate the consequence in second person");
+    expect(rules).toContain(
+      "You may narrate the consequence of what Ada already stated.",
+    );
     expect(rules).toContain("Never invent a decision or movement");
     expect(rules).toContain('Address Ada as "you" in actions, never by name.');
   });
@@ -273,8 +271,8 @@ describe("ROLEPLAY_RULES", () => {
     const rules = ROLEPLAY_RULES("Mara", "Ada");
 
     expect(rules).toContain("has already happened");
-    expect(rules).toContain("take it up in your first action");
-    expect(rules).toContain("Never stall, swap in your own idea");
+    expect(rules).toContain("Take it up in your first action");
+    expect(rules).toContain("Never stall, dodge, or ask for clarity");
     expect(rules).toContain("answer with plain words, not euphemisms");
     expect(rules).toContain("you are already doing it");
     expect(rules).toContain("never ask again for permission they already gave");
@@ -283,10 +281,9 @@ describe("ROLEPLAY_RULES", () => {
     expect(rules).toContain("Never tell them they are not done");
   });
 
-  it("opens on the newest message and forbids reusing old lines", () => {
+  it("forbids reusing old lines", () => {
     const rules = ROLEPLAY_RULES("Mara", "Ada");
 
-    expect(rules).toContain("Open on something specific in Ada's newest message");
     expect(rules).toContain(
       "Never reuse a sentence you have already written in this chat",
     );
@@ -401,24 +398,33 @@ describe("buildReplyDirective", () => {
     const directive = buildReplyDirective("Mara", "Ada");
 
     expect(directive).toContain("Mara's next reply only.");
-    expect(directive).toContain("Follow Ada:");
-    expect(directive).toContain("answer a direct question at once");
-    expect(directive).toContain(
-      "if they say they are done or ask to stop, stop and take care of them",
-    );
     expect(directive).toContain(
       "Open on one specific thing in Ada's newest message",
     );
     expect(directive).toContain(
-      "Never reuse a sentence or a phrase you wrote earlier in this chat",
+      "Never reuse a phrase you wrote earlier",
     );
     expect(directive).toContain(
-      "Your last reply is already on the page",
+      "your last reply is already on the page",
     );
-    expect(directive).toContain('Call them "you", never their name');
     expect(directive).toContain("45 to 60 words");
-    expect(directive).toContain("All speech in double quotes");
-    expect(directive).toContain("End on a short quoted line");
+    expect(directive).toContain("all speech quoted");
+    expect(directive).toContain("end on a short quoted line");
+  });
+
+  it("strips the model's closing note, not just OOC notes", () => {
+    expect(cleanReply("\"Fine,\" *he says.* (That's all!)", "Mara")).toBe(
+      '"Fine," *he says.*',
+    );
+  });
+
+  it("stays short enough to prefill quickly on a CPU model", () => {
+    const directive = buildReplyDirective("Mara", "Ada");
+
+    // This rides on the newest user turn, so it is re-read on every message.
+    // At about 40 tokens/s of prefill, every 100 characters is another second
+    // before the first word reaches the screen.
+    expect(directive.length).toBeLessThan(700);
   });
 
   it("pushes a new beat when the user only reacted", () => {

@@ -12,10 +12,9 @@ import {
   buildReplyDirective,
   buildStopSequences,
   cleanReply,
-  isRepeatedReply,
   isThinTurn,
   REPLY_MAX_TOKENS,
-  repeatsRecentPhrase,
+  replyLoops,
   sceneEndingRequested,
 } from "@/lib/roleplay";
 import { getUserProfile } from "@/lib/user-profile";
@@ -30,11 +29,15 @@ export async function generateReply({
   userId,
   history,
   continuation,
+  onDelta,
+  forceChange = false,
 }: {
   chat: ChatDetailDto;
   userId: string;
   history: PromptMessage[];
   continuation: boolean;
+  onDelta?: (delta: string) => void;
+  forceChange?: boolean;
 }): Promise<string> {
   const profile = await getUserProfile(userId);
   const persona = chat.persona;
@@ -88,28 +91,31 @@ export async function generateReply({
         : note,
     });
 
-  const ask = async (note: string, temperature: number) =>
+  const ask = async (
+    note: string,
+    temperature: number,
+    stream?: (delta: string) => void,
+  ) =>
     cleanReply(
       await callChatCompletion({
         messages: buildPrompt(note),
         temperature,
         stop: buildStopSequences(userName),
+        onDelta: stream,
       }),
       chat.character.name,
       chat.character.pronouns,
     );
 
-  const loops = (text: string) =>
-    isRepeatedReply(text, lastAssistantTurn) ||
-    repeatsRecentPhrase(text, recentAssistantTurns.slice(0, -1));
+  const loops = (text: string) => replyLoops(text, recentAssistantTurns);
 
-  const reply = await ask(directive, profile.temperature);
+  const reply = await ask(directive, profile.temperature, onDelta);
 
   // The model can hand back an older reply with a few words swapped, which
   // freezes the scene. One retry with a directive that names the problem is
   // cheaper than showing the user a repeat, and a higher temperature shakes it
   // out of the same groove.
-  if (!continuation && loops(reply)) {
+  if (!continuation && !onDelta && loops(reply)) {
     const retry = await ask(
       buildReplyDirective(chat.character.name, userName, { mustChange: true }),
       Math.min(1.15, profile.temperature + 0.2),

@@ -9,11 +9,11 @@ import type { CharacterPronouns } from "@/lib/character-schema";
 // Keep this well under the server's `-c` context. A prompt longer than the
 // server context is rejected with HTTP 400 rather than truncated.
 //
-// The roleplay rules and the example dialogue take about 1,400 tokens on their
-// own. A budget at or below that leaves no room for history, and the model then
-// answers from the recap alone. The default keeps roughly six turns of history.
-// A hosted deployment with a 60s request cap should lower this, since an 8B on
-// CPU prefills at about 33 tokens/s.
+// The system prompt (character sheet, example dialogue, rules) takes about
+// 1,000 tokens. A budget at or below that leaves no room for history, and the
+// model then answers from the recap alone. The default keeps roughly six turns
+// of history. A hosted deployment with a 60s request cap should lower this,
+// since an 8B on CPU prefills at about 40 tokens/s.
 export const DEFAULT_CONTEXT_BUDGET = 2400;
 
 export type PromptCharacter = {

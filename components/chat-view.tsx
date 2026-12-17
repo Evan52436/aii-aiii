@@ -79,6 +79,7 @@ export function ChatView({
   const [memory, setMemory] = useState(initialMemory);
   const [input, setInput] = useState("");
   const [pending, setPending] = useState(false);
+  const [streamingId, setStreamingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ChatMessageDto | null>(null);
   const [actionTarget, setActionTarget] = useState<ChatMessageDto | null>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
@@ -133,7 +134,7 @@ export function ChatView({
       behavior: reduced ? "auto" : "smooth",
       block: "end",
     });
-  }, [messages.length, pending]);
+  }, [messages.length, pending, messages.at(-1)?.content.length]);
 
   useEffect(() => {
     const element = inputRef.current;
@@ -364,36 +365,117 @@ export function ChatView({
     setInput("");
     setMessages((current) => [...current, optimistic]);
 
+    const streamId = `stream-${Date.now()}`;
+    let streamingAdded = false;
+
     try {
-      const response = await fetch(`/api/chats/${chatId}/messages`, {
+      const response = await fetch(`/api/chats/${chatId}/messages?stream=1`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ content }),
       });
-      const data = (await response.json().catch(() => null)) as
-        | {
-            user_message?: ChatMessageDto;
-            reply?: ChatMessageDto;
-            error?: string;
-          }
-        | null;
 
-      if (!response.ok || !data?.user_message || !data.reply) {
+      if (!response.ok || !response.body) {
+        const data = (await response.json().catch(() => null)) as {
+          error?: string;
+        } | null;
         throw new Error(data?.error ?? "Could not send the message.");
       }
 
-      const savedUserMessage = data.user_message;
-      const savedReply = data.reply;
+      setStreamingId(streamId);
+      streamingAdded = true;
+      setMessages((current) => [
+        ...current,
+        {
+          id: streamId,
+          role: "assistant",
+          content: "",
+          created_at: new Date().toISOString(),
+        },
+      ]);
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let text = "";
+      let final: { user_message: ChatMessageDto; reply: ChatMessageDto } | null =
+        null;
+      let streamError: string | null = null;
+
+      const update = (next: string) => {
+        text = next;
+        setMessages((current) =>
+          current.map((message) =>
+            message.id === streamId ? { ...message, content: text } : message,
+          ),
+        );
+      };
+
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+
+        let boundary = buffer.indexOf("\n\n");
+        while (boundary >= 0) {
+          const raw = buffer.slice(0, boundary).trim();
+          buffer = buffer.slice(boundary + 2);
+          boundary = buffer.indexOf("\n\n");
+
+          if (!raw.startsWith("data:")) {
+            continue;
+          }
+          let payload: {
+            delta?: string;
+            replace?: string;
+            error?: string;
+            done?: boolean;
+            user_message?: ChatMessageDto;
+            reply?: ChatMessageDto;
+          };
+          try {
+            payload = JSON.parse(raw.slice(5).trim());
+          } catch {
+            continue;
+          }
+
+          if (typeof payload.delta === "string") {
+            update(text + payload.delta);
+          } else if (typeof payload.replace === "string") {
+            update(payload.replace);
+          } else if (payload.error) {
+            streamError = payload.error;
+          } else if (payload.done && payload.user_message && payload.reply) {
+            final = {
+              user_message: payload.user_message,
+              reply: payload.reply,
+            };
+          }
+        }
+      }
+
+      if (streamError || !final) {
+        throw new Error(streamError ?? "The model did not finish the reply.");
+      }
 
       setMessages((current) => [
-        ...current.filter((message) => message.id !== optimistic.id),
-        savedUserMessage,
-        savedReply,
+        ...current.filter(
+          (message) =>
+            message.id !== optimistic.id && message.id !== streamId,
+        ),
+        final!.user_message,
+        final!.reply,
       ]);
       window.setTimeout(() => inputRef.current?.focus(), 0);
     } catch (error) {
       setMessages((current) =>
-        current.filter((message) => message.id !== optimistic.id),
+        current.filter(
+          (message) =>
+            message.id !== optimistic.id &&
+            !(streamingAdded && message.id === streamId),
+        ),
       );
       setInput(content);
       toast.error(
@@ -401,6 +483,7 @@ export function ChatView({
       );
     } finally {
       setPending(false);
+      setStreamingId(null);
     }
   }
 
@@ -540,6 +623,13 @@ export function ChatView({
                   >
                     {message.content.trim() ? (
                       <RichText text={message.content} />
+                    ) : streamingId === message.id ? (
+                      <span
+                        className="inline-block text-neutral-400 motion-safe:animate-pulse"
+                        aria-label={`${character.name} is writing`}
+                      >
+                        ▍
+                      </span>
                     ) : (
                       <span className="text-sm italic text-neutral-400">
                         Continue
@@ -627,7 +717,7 @@ export function ChatView({
             );
           })}
 
-          {pending ? (
+          {pending && !streamingId ? (
             <div className="flex items-start gap-2.5">
               <Avatar
                 src={character.avatar_url}
