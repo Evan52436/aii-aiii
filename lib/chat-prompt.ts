@@ -101,7 +101,13 @@ export function buildSystemPrompt({
   }
 
   if (userPersona.trim()) {
-    sections.push(`About ${userName}:\n${userPersona.trim()}`);
+    sections.push(
+      `About ${userName}:\n${fillPlaceholders(
+        userPersona.trim(),
+        character.name,
+        userName,
+      )}`,
+    );
   }
 
   if (memory?.trim()) {

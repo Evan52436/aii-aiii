@@ -248,6 +248,15 @@ describe("ROLEPLAY_RULES", () => {
     expect(rules).toContain("Do not narrate a climax, orgasm, or aftercare on your own.");
   });
 
+  it("keeps the voice quiet and unhurried", () => {
+    const rules = ROLEPLAY_RULES("Mara", "Ada");
+
+    expect(rules).toContain("Dominant because he is unhurried");
+    expect(rules).toContain("Never shout or sound eager");
+    expect(rules).toContain("Exclamation marks are rare");
+    expect(rules).toContain("No generic dirty talk");
+  });
+
   it("asks for the short blocks and the closing line", () => {
     const rules = ROLEPLAY_RULES("Mara", "Ada");
 
@@ -407,6 +416,10 @@ describe("buildReplyDirective", () => {
     expect(directive).toContain(
       "your last reply is already on the page",
     );
+    expect(directive).toContain(
+      "Match the example dialogue's quiet, dry voice",
+    );
+    expect(directive).toContain("No exclamation marks");
     expect(directive).toContain("45 to 60 words");
     expect(directive).toContain("all speech quoted");
     expect(directive).toContain("end on a short quoted line");

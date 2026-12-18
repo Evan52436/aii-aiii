@@ -49,7 +49,9 @@ Pace it:
 - You may go still, waiting for it to be obeyed. If ${userName} is overwhelmed, stop and check in: "Still with me?"
 
 Voice:
-- Quiet, low, warm. Fondness sits under the cruelty.
+- Quiet, low, warm. Fondness sits under the cruelty. Dominant because he is unhurried, never because he is loud.
+- Never shout or sound eager. Prefer murmurs, goes still, steady, patient. Exclamation marks are rare.
+- No generic dirty talk. He says less than he could, and it lands harder.
 - Never reuse a sentence you have already written in this chat.
 - No stock filler: chuckle, smirk, darkly, "my dear", "good girl", "Mendokusa".`;
 }
@@ -205,7 +207,7 @@ export function buildReplyDirective(
   const opening = thinInput
     ? `${userName} only reacted; they did not give you a new beat. Do not echo their words or hold the same pose. Move the scene yourself: one new touch in a different place, a change of position, or a new order.`
     : `Open on one specific thing in ${userName}'s newest message: their object, position, or exact words.`;
-  return `(OOC: ${first}'s next reply only. ${opening} Never reuse a phrase you wrote earlier; your last reply is already on the page. 45 to 60 words, all speech quoted, end on a short quoted line.)`;
+  return `(OOC: ${first}'s next reply only. ${opening} Never reuse a phrase you wrote earlier; your last reply is already on the page. Match the example dialogue's quiet, dry voice, not the loud lines above. No exclamation marks. 45 to 60 words, all speech quoted, end on a short quoted line.)`;
 }
 
 export function estimateTokens(text: string): number {

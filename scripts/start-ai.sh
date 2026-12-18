@@ -24,7 +24,7 @@ HOST="${HOST:-127.0.0.1}"
 # 8B that is about 1.4 GiB more KV cache than a single slot.
 CTX="${CTX:-8192}"
 NP="${NP:-2}"
-THREADS="${THREADS:-8}"
+THREADS="${THREADS:-6}"
 MODEL="${MODEL:-/run/media/chargerleptop/Windows-SSD/Users/chargerleptop/Documents/1LINUXDOWNLOAD/Llama-3.1-8B-Stheno-v3.4-Q4_K_M.gguf}"
 
 WEB_PORT="${WEB_PORT:-4173}"
